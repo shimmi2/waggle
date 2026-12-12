@@ -419,7 +419,8 @@ Fw.access = {                     // výchozí, ve frameworku
     response:  '*',
     local:     '*',
     push:      ['busy','notify','value','text','class','remove','debug','error'],
-    broadcast: ['value','text','class','notify']
+    broadcast: ['value','text','class','notify'],
+    agent:     []                 // zprávy agenta jen podepsané, docs 16
 };
 ```
 
@@ -513,16 +514,18 @@ Tři věci, každá nutná:
 3. **Odběratel přes TLS.** Z https stránky prohlížeč spojení na http
    zablokuje jako mixed content.
 
-A dvě direktivy, bez kterých je kanál otevřený DoS:
+A direktiva, bez které je kanál otevřený DoS:
 
 ```nginx
-nchan_subscribe_existing_channels_only on;   # odběrem nejde kanál založit
 limit_conn  nchan_ip 20;                     # EventSource drží spojení
 ```
 
-Bez té první si kdokoli vymyslí libovolný token, nchan mu kanál vyrobí
-a drží ho v paměti. Bez té druhé stačí pár set záložek. Obojí je
-v `nginx-nchan.conf.example`.
+Bez ní stačí pár set záložek, nebo jeden skript, který si vymýšlí tokeny —
+nchan mu každý kanál založí. Je v `nginx-nchan.conf.example`.
+
+Do vydání 1.10 se tu doporučovalo i `nchan_subscribe_existing_channels_only
+on`. Nezapínejte ho, push po výpadku spojení přestane chodit — viz
+[12 — Problémy](12-problemy.md).
 
 ## Workery
 

@@ -1,50 +1,50 @@
 /* =====================================================================
- *  app.css — to, co šablona nemá
+ *  app.css — what the template does not have
  *
- *  Zbytek dělá Sneat (Bootstrap 5). Tenhle soubor je schválně krátký:
- *  každý řádek tady je něco, co v šabloně chybí, ne přebarvování toho,
- *  co v ní je.
+ *  Sneat (Bootstrap 5) does the rest. This file is deliberately short:
+ *  every line here is something missing from the template, not a
+ *  recolouring of what is in it.
  *
- *  ŽÁDNÉ JMÉNO SE NESMÍ KRÝT S BOOTSTRAPEM. V předchozí verzi se kryla
- *  .modal, .card, .badge, .btn a .menu, a fungovalo to jen proto, že se
- *  tenhle soubor načítal později. To je pojistka, kterou stačí jednou
- *  přehodit pořadí a zmizí každý dialog bez chybové hlášky. Proto mají
- *  vlastní věci předponu fw-.
+ *  NO NAME MAY CLASH WITH BOOTSTRAP. In an earlier version .modal, .card,
+ *  .badge, .btn and .menu clashed, and it worked only because this file
+ *  loaded later. That is a safeguard that one swap of the order breaks,
+ *  and every dialog disappears without an error message. That is why our
+ *  own things carry the fw- prefix.
  * ===================================================================== */
 
-/* ---- značka v menu -------------------------------------------------
- *  Sneat dává .app-brand rozměry až v assets/css/demo.css, tedy ve stylu
- *  svých ukázkových stránek. Ten do aplikace nepatří (je to jejich
- *  prezentace, ne šablona), takže se bez těchhle tří řádků nápis lepí
- *  k hornímu okraji obrazovky i se šipkou.
+/* ---- brand in the menu ---------------------------------------------
+ *  Sneat gives .app-brand its sizes only in assets/css/demo.css, the
+ *  style of its sample pages. That does not belong in the app (it is
+ *  their presentation, not the template), so without these three lines
+ *  the title sticks to the top edge of the screen, arrow and all.
  *
- *  Jméno .app-brand je šablony, ne naše — proto tu výjimečně není fw-.
- *  Nepřebarvujeme, jen dodáváme, co v core.css chybí.
+ *  The name .app-brand is the template's, not ours — hence the rare
+ *  missing fw-. We do not recolour, we only add what core.css lacks.
  * ------------------------------------------------------------------- */
 .menu .app-brand { height: 4rem; margin-top: .75rem; }
 .menu .app-brand .app-brand-text { font-size: 1.375rem; letter-spacing: -.5px; }
 
-/*  Sbalené menu šipku zhasne (opacity: 0) a počítá s tím, že se menu při
- *  najetí myší dočasně rozbalí přes třídu layout-menu-hover. Jenže tu
- *  v téhle verzi šablony nikdo nenasazuje — obě větve jejího
- *  _menuMouseEnter volají _setMenuHoverState(false) — a kdyby nasazoval,
- *  platí .layout-menu-hover .layout-menu-toggle { display: none }.
- *  Tak jako tak by šipka zmizela a menu by se nedalo vrátit: sbalení by
- *  byla jednosměrka.
+/*  A collapsed menu hides the arrow (opacity: 0) and counts on the menu
+ *  expanding temporarily on mouse-over via the layout-menu-hover class.
+ *  But nobody sets that class in this template version — both branches
+ *  of its _menuMouseEnter call _setMenuHoverState(false) — and if they
+ *  did, .layout-menu-hover .layout-menu-toggle { display: none } applies.
+ *  Either way the arrow would vanish and the menu could not be restored:
+ *  collapsing would be a one-way street.
  *
- *  Dlouhý selektor je schválně. Jejich pravidlo má osm tříd a musíme ho
- *  přebít specifičností, ne pořadím souborů — na pořadí už tahle
- *  aplikace jednou doplatila (viz hlavička). */
+ *  The long selector is deliberate. Their rule has eight classes and we
+ *  must beat it by specificity, not by file order — this app has paid
+ *  for relying on order once already (see the header). */
 .layout-menu-fixed.layout-menu-collapsed:not(.layout-menu-offcanvas):not(.layout-menu-fixed-offcanvas)
     .layout-menu.menu .app-brand .layout-menu-toggle { opacity: 1; }
-/* Sbaleno = šipka ukazuje na druhou stranu. */
+/* Collapsed = the arrow points the other way. */
 .layout-menu-collapsed .menu .app-brand .layout-menu-toggle i { transform: rotate(180deg); }
 
-/* ---- překryv -------------------------------------------------------
- *  Dialogy řídí server: pošle html do okna overlay, zavírá data-fw-clear.
- *  Bootstrapí .modal se schválně NEPOUŽÍVÁ — ten potřebuje JavaScript,
- *  který mu řekne show/hide, a tím by se stav dialogu přestěhoval na
- *  klienta. Vypadá to stejně, řídí to server.
+/* ---- overlay -------------------------------------------------------
+ *  The server controls dialogs: it sends html into the overlay window,
+ *  data-fw-clear closes it. Bootstrap's .modal is deliberately NOT used —
+ *  it needs JavaScript to tell it show/hide, which would move the dialog
+ *  state to the client. It looks the same, the server controls it.
  * ------------------------------------------------------------------- */
 .fw-overlay {
     position: fixed; inset: 0; z-index: 1090;
@@ -65,13 +65,14 @@
                    display: flex; justify-content: flex-end; gap: .5rem; }
 .fw-overlay-body { padding: 1.25rem 1.5rem; overflow: auto; flex: 1 1 auto; }
 
-/* ---- bubliny s hlášením -------------------------------------------- */
+/* ---- notification bubbles ------------------------------------------ */
 #fw_error {
     position: fixed; right: 1rem; bottom: 1rem; z-index: 1100;
     display: flex; flex-direction: column; gap: .5rem; max-width: 22rem;
 }
 .fw-note {
     padding: .625rem .875rem; border-radius: var(--bs-border-radius, .375rem);
+    background: #435971;   /* info and anything unknown: white text must be visible */
     color: #fff; box-shadow: 0 .25rem .75rem rgba(161, 172, 184, .4);
     transition: opacity .3s, transform .3s;
 }
@@ -80,10 +81,10 @@
 .fw-note-warning { background: var(--bs-warning, #ffab00); }
 .fw-note.gone    { opacity: 0; transform: translateY(.375rem); }
 
-/* ---- drobnosti ----------------------------------------------------- */
-/* Sloupec s číslem se čte líp zarovnaný doprava. */
+/* ---- small things -------------------------------------------------- */
+/* A column of numbers reads better right-aligned. */
 .fw-num { text-align: right; white-space: nowrap; }
-/* Sloupeček grafu ve statistice — tohle Bootstrap nemá. */
+/* A chart bar in the statistics — Bootstrap does not have this. */
 .fw-bars { display: flex; align-items: flex-end; gap: .25rem; height: 8rem; }
 .fw-bars .fw-bar { flex: 1; display: flex; flex-direction: column;
                    justify-content: flex-end; align-items: center; height: 100%; }
@@ -91,3 +92,72 @@
                         border-radius: .25rem .25rem 0 0; min-height: 2px; }
 .fw-bars .fw-bar em { font-size: .7rem; color: var(--bs-secondary-color, #a1acb8);
                       font-style: normal; padding-top: .25rem; }
+
+/* ---- chat with the agent ------------------------------------------
+ *  fw-chat.js puts the classes fw-chat-open and fw-chat-big on <body>,
+ *  the agent's state is in data-status. Layer 1095: above the dialog
+ *  (1090), so one can talk over a book detail too, but below the
+ *  notifications (1100).
+ * ------------------------------------------------------------------- */
+:root { --lib-chat-w: max(22rem, 33vw); }
+.fw-chat-big { --lib-chat-w: 66vw; }
+.lib-chat-icon, .lib-chat-window { position: fixed; right: 1rem; bottom: 1rem; z-index: 1095; }
+.lib-chat-icon { width: 3.5rem; height: 3.5rem; border-radius: 50%; padding: 0;
+                  box-shadow: 0 .25rem 1rem rgba(0, 0, 0, .25); }
+.lib-chat-icon .bx { font-size: 1.75rem; width: 1.75rem; height: 1.75rem; }
+.lib-chat-window { display: none; width: var(--lib-chat-w); max-width: calc(100vw - 2rem);
+                 height: min(42rem, calc(100vh - 2rem)); height: min(42rem, calc(100dvh - 2rem));
+                 box-shadow: 0 .5rem 2rem rgba(0, 0, 0, .25); }
+.fw-chat-open .lib-chat-window  { display: flex; flex-direction: column; }
+.fw-chat-open .lib-chat-icon { display: none; }
+.fw-chat-big .lib-chat-window   { height: calc(100vh - 2rem); height: calc(100dvh - 2rem); }
+.lib-chat-window > .card-header { display: flex; align-items: center; gap: .5rem; padding: .6rem .75rem .6rem 1rem;
+                                border-bottom: 1px solid var(--bs-border-color, #eceef1); }
+.lib-chat-window > .card-footer { display: flex; align-items: flex-end; gap: .5rem; padding: .75rem;
+                                border-top: 1px solid var(--bs-border-color, #eceef1); }
+.lib-chat-window textarea { resize: none; }
+.lib-chat-log { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 1rem;
+                display: flex; flex-direction: column; gap: .5rem; }
+.lib-chat-log:empty::before { content: 'Try asking: Which books are rented the most?';
+                              margin: auto; text-align: center; color: var(--bs-secondary-color, #a1acb8); }
+
+.lib-chat-msg { max-width: 92%; overflow-wrap: anywhere; }
+.lib-chat-user { align-self: flex-end; padding: .5rem .8rem; border-radius: .75rem .75rem .15rem .75rem;
+                 background: var(--bs-primary, #696cff); color: #fff; }
+.lib-chat-answer { align-self: flex-start; padding: .5rem .8rem; border-radius: .75rem .75rem .75rem .15rem;
+                   background: var(--bs-body-bg, #f5f5f9); }
+.lib-chat-answer > :last-child { margin-bottom: 0; }
+.lib-chat-answer p, .lib-chat-answer ul, .lib-chat-answer ol { margin-bottom: .5rem; }
+.lib-chat-answer table { width: 100%; margin-bottom: .5rem; font-size: .875em; }
+.lib-chat-answer th, .lib-chat-answer td { padding: .2rem .5rem; text-align: left; border-bottom: 1px solid var(--bs-border-color, #dee2e6); }
+.lib-chat-answer pre { white-space: pre-wrap; font-size: .8em; }
+.lib-chat-tool, .lib-chat-waiting { font-size: .85rem; color: var(--bs-secondary-color, #8592a3); }
+.lib-chat-tool::before { content: '› '; }
+.lib-chat-waiting { font-style: italic; }
+.lib-chat-error { font-size: .9rem; color: var(--bs-danger, #ff3e1d); }
+/* Debugging: small and grey. */
+.lib-chat-debug { font-size: .72rem; line-height: 1.35; color: #a1acb8; white-space: normal;
+                  padding-left: .6rem; border-left: 2px solid var(--bs-border-color, #eceef1); }
+
+/* Three dots while the agent works. */
+.lib-chat-working { display: none; gap: .3rem; padding: 0 1rem .6rem; }
+.lib-chat-working span { width: .45rem; height: .45rem; border-radius: 50%; background: #a1acb8;
+                         animation: lib-chat-dot 1.2s infinite ease-in-out; }
+.lib-chat-working span:nth-child(2) { animation-delay: .15s; }
+.lib-chat-working span:nth-child(3) { animation-delay: .3s; }
+@keyframes lib-chat-dot { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .lib-chat-working span { animation: none; } }
+.lib-chat-stop { display: none; }
+[data-status="running"] .lib-chat-working { display: flex; }
+[data-status="running"] .lib-chat-stop    { display: inline-block; }
+[data-status="running"] .lib-chat-send  { display: none; }
+
+/* The agent's dialogs and notifications must not cover the chat, nor the chat them. */
+.fw-chat-on #fw_agent, .fw-chat-on #fw_error { bottom: 5.5rem; }
+.fw-chat-open #fw_agent, .fw-chat-open #fw_error { right: calc(var(--lib-chat-w) + 2rem); bottom: 1rem; }
+.fw-chat-open #fw_agent { max-width: calc(100vw - var(--lib-chat-w) - 3rem); }
+@media (max-width: 60rem) {
+    :root, .fw-chat-big { --lib-chat-w: calc(100vw - 2rem); }
+    .lib-chat-size { display: none; }
+    .fw-chat-open #fw_agent, .fw-chat-open #fw_error { right: 1rem; bottom: auto; top: 1rem; max-width: none; }
+}

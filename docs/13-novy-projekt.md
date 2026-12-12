@@ -84,12 +84,12 @@ tom, **co se nakreslí**.
 ```php
 case 'neco':
     $r = api_call('neco_list', ['q' => in_str('q', 64)]);
-    send_answer(jen_main('neco', $r));
+    send_answer(main_only('neco', $r));
     send_answer(['op' => 'history', 'url' => '#?function=neco']);
     break;
 ```
 
-`jen_main()` posílá jen `main`. `obrazovka()` posílá i `left_menu` a
+`main_only()` posílá jen `main`. `full_screen()` posílá i `left_menu` a
 `top_frame` a používá se **jen** při přihlášení, odhlášení a na úvodu, kdy se
 mění stav aplikace. Posílat menu u každé obrazovky znamená překreslovat dvě
 třetiny stránky kvůli jedné tabulce.
@@ -118,11 +118,11 @@ kliknutí a hned zpátky:
 
 ```php
 case 'vypujcky':
-    $f = filtr_vypujcek(true);                  // true = doplnit výchozí
-    send_answer(jen_main('vypujcky', ['args' => $f]));
+    $f = rentals_filter(true);                  // true = doplnit výchozí
+    send_answer(main_only('vypujcky', ['args' => $f]));
     /* fallthrough */
 case 'vypujcky_vysledky':
-    $args = $f ?? filtr_vypujcek(false);        // beze změny, co přišlo
+    $args = $f ?? rentals_filter(false);        // beze změny, co přišlo
 ```
 
 V knihovně jsme na tuhle past narazili dvakrát — u katalogu knih i u
@@ -187,7 +187,7 @@ seznam. Ty odkazy patří do **fragmentu s výsledky**, protože ten je jediný,
 kdo aktuální filtr zná — hlavička s rozbalovátky se po změně filtru
 nepřekresluje a nesla by neplatný stav.
 
-**`data-busy` patří na `<form>`, ne na tlačítko** (`busyBehem()` dostává při
+**`data-busy` patří na `<form>`, ne na tlačítko** (`busyWhile()` dostává při
 odeslání formulář) a `data-busy-sel="overlay"`, jinak se rozostří obsah pod
 dialogem místo dialogu.
 
@@ -203,6 +203,13 @@ Tři věci, které odhalí nejvíc: projet všechny obrazovky pro **každou roli
 (403 musí padat právě tam, kde chybí ACL), zkusit uložit jméno
 `"><script>alert(1)</script>` a zavolat zápisový endpoint **přímo**, mimo
 BFF, s podvrženým `op`.
+
+## Krok 9 — agent (volitelně)
+
+Má-li novou věc umět i agent: komentář `@waggle … @mcp` nad endpointem,
+`ai_info` na obrazovce, generátor, a vyzkoušet v chatu se zaškrtnutým
+*debug*. Pravidla a kontrolní seznam jsou v
+[20 — Endpointy pro agenta](20-ai-endpointy.md), skill `waggle-ai`.
 
 ## Když ti řeknu „přidej editaci uživatelů"
 

@@ -1,48 +1,48 @@
 -- =====================================================================
---  Knihovna — schéma
+--  Library — schema
 --
---  Konvence, které se vyplatí dodržet i v tabulkách, co si přidáš:
+--  Conventions worth keeping in the tables you add too:
 --
---    * Dvouznakový prefix podle tabulky (us_, bo_, re_). Díky tomu je
---      u každého JOINu na první pohled vidět, odkud sloupec je, a nikdy
---      nepotřebuješ alias jen kvůli kolizi jmen.
---    * Peníze jsou DECIMAL, nikdy FLOAT. Na FLOATu se sčítáním rozejdou
---      haléře a nikdo to pak nenajde.
---    * Oprávnění jsou ŘÁDKY v číselníku, ne ENUM ani SET. Přidání
---      oprávnění musí být INSERT, nikdy ALTER TABLE — jinak každá nová
---      funkce znamená migraci na tabulce uživatelů.
---    * utf8mb4, protože utf8 v MySQL není utf8 a neumí emoji.
+--    * A two-letter prefix per table (us_, bo_, re_). In every JOIN you
+--      see at a glance where a column comes from, and you never need an
+--      alias just to avoid a name clash.
+--    * Money is DECIMAL, never FLOAT. On FLOAT the cents drift apart when
+--      summing and nobody finds it afterwards.
+--    * Permissions are ROWS in a list, not ENUM or SET. Adding a
+--      permission must be an INSERT, never ALTER TABLE — otherwise every
+--      new feature means a migration on the users table.
+--    * utf8mb4, because utf8 in MySQL is not utf8 and cannot do emoji.
 -- =====================================================================
 
 SET NAMES utf8mb4;
 
--- ---------------------------------------------------------------- lidé
+-- -------------------------------------------------------------- people
 
 CREATE TABLE users (
     us_id          INT AUTO_INCREMENT PRIMARY KEY,
     us_login       VARCHAR(64)  NOT NULL,
     us_password    VARCHAR(255) NOT NULL DEFAULT '',
-    -- Typ hashe existuje JEN kvůli převodu starých systémů. Nové heslo
-    -- je vždy 'bcrypt' přes password_hash(); 'plain' je tam proto, aby
-    -- šlo naimportovat databázi z devadesátek a přehashovat při prvním
-    -- úspěšném přihlášení.
+    -- The hash type exists ONLY for migrating old systems. A new password
+    -- is always 'bcrypt' via password_hash(); 'plain' is there so that a
+    -- database from the nineties can be imported and rehashed at the
+    -- first successful login.
     us_pwcrypttype ENUM('bcrypt','plain') NOT NULL DEFAULT 'bcrypt',
     us_name        VARCHAR(128) NOT NULL DEFAULT '',
     us_phone       VARCHAR(32)  NOT NULL DEFAULT '',
     us_email       VARCHAR(128) NOT NULL DEFAULT '',
     us_note        TEXT,
-    -- Seznam klíčů z acls oddělený čárkami, např. 'rent_books,management'.
-    -- Dotaz na držitele práva je FIND_IN_SET(); do desetitisíců uživatelů
-    -- to stačí. Kdyby začalo vadit, přidá se spojovací tabulka AŽ POTOM
-    -- a číselník už na místě je.
+    -- A comma-separated list of keys from acls, e.g. 'rent_books,management'.
+    -- The query for holders of a right is FIND_IN_SET(); up to tens of
+    -- thousands of users that is enough. If it ever hurts, a junction
+    -- table is added ONLY THEN, and the list is already in place.
     us_acl         VARCHAR(255) NOT NULL DEFAULT '',
     us_created     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY us_login (us_login),
     KEY us_name (us_name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- Číselník oprávnění. Slouží ke dvěma věcem: vykreslí zaškrtávátka ve
--- správě uživatelů a validuje, co se smí uložit do users.us_acl.
+-- The permission list. It serves two purposes: it draws the checkboxes
+-- in user management and validates what may be stored in users.us_acl.
 CREATE TABLE acls (
     ac_key         VARCHAR(32)  NOT NULL PRIMARY KEY,
     ac_name        VARCHAR(64)  NOT NULL,
@@ -50,7 +50,7 @@ CREATE TABLE acls (
     ac_sort        INT          NOT NULL DEFAULT 0
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- ---------------------------------------------------------------- knihy
+-- --------------------------------------------------------------- books
 
 CREATE TABLE genres (
     ge_id          INT AUTO_INCREMENT PRIMARY KEY,
@@ -65,9 +65,9 @@ CREATE TABLE books (
     bo_author      VARCHAR(128)  NOT NULL DEFAULT '',
     bo_genre       INT           NOT NULL DEFAULT 0,
     bo_year        SMALLINT      NOT NULL DEFAULT 0,
-    -- Počet kusů, které knihovna vlastní. Kolik je právě volných, se
-    -- nedrží ve sloupci, ale počítá z rentals — jinak se ty dvě čísla
-    -- při první chybě rozejdou a už se nikdy nesrovnají.
+    -- The number of copies the library owns. How many are free right now
+    -- is not kept in a column but computed from rentals — otherwise the
+    -- two numbers drift apart at the first bug and never match again.
     bo_count       SMALLINT      NOT NULL DEFAULT 1,
     bo_price       DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     bo_description TEXT,
@@ -76,52 +76,55 @@ CREATE TABLE books (
     KEY bo_genre (bo_genre)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- ------------------------------------------------------------ výpůjčky
+-- ------------------------------------------------------------- rentals
 
--- Deník operací, ne stav. Jeden řádek = jedno půjčení nebo jedno vrácení.
--- Aktuální stav se z toho spočítá; opačně by to nešlo a historie by
--- chyběla přesně tam, kde ji reklamace potřebuje.
+-- A journal of operations, not a state. One row = one rental or one
+-- return. The current state is computed from it; the other way round
+-- would not work and the history would be missing exactly where a
+-- complaint needs it.
 CREATE TABLE rentals (
     re_id                  INT AUTO_INCREMENT PRIMARY KEY,
     re_user                INT NOT NULL,
     re_book                INT NOT NULL,
     re_operation           ENUM('rent','return') NOT NULL,
-    -- U vrácení ukazuje na to půjčení, které zavírá. U půjčení je NULL.
+    -- On a return it points to the rental it closes. On a rental it is NULL.
     --
-    -- Bez tohohle sloupce se dá pár najít jen podle (kniha, uživatel)
-    -- a pořadí dat — a to se nedá zaindexovat. Dotaz „jak dlouho byla
-    -- kniha držená" pak nad čtvrt milionem řádků prohledává miliardu
-    -- kombinací a neskončí. S tímhle je to spojení přes primární klíč.
+    -- Without this column a pair can be found only by (book, user) and
+    -- the order of dates — and that cannot be indexed. The query "how long
+    -- was the book held" then searches a billion combinations over a
+    -- quarter of a million rows and never ends. With it, it is a join on
+    -- the primary key.
     --
-    -- Stejně tak „co je právě venku": půjčení, na které neukazuje žádné
-    -- vrácení. LEFT JOIN přes index, ne korelovaný podotaz.
+    -- Likewise "what is out right now": a rental no return points to.
+    -- A LEFT JOIN through an index, not a correlated subquery.
     re_rent_id             INT DEFAULT NULL,
-    -- Je tahle výpůjčka už uzavřená? Platí jen na řádku 'rent'.
+    -- Is this rental closed already? Valid only on a 'rent' row.
     --
-    -- Ano, je to denormalizace, a ano, dostupnost ve sloupci jsem
-    -- odmítl. Rozdíl je podstatný: dostupnost je POČET PŘES ŘÁDKY a při
-    -- první chybě se rozejde, kdežto tohle je FAKT O TOMTÉŽ ŘÁDKU,
-    -- zapsaný ve stejné transakci jako vrácení. Rozejít se nemá jak.
+    -- Yes, it is denormalisation, and yes, I refused availability in a
+    -- column. The difference matters: availability is a COUNT ACROSS ROWS
+    -- and drifts at the first bug, whereas this is a FACT ABOUT THE SAME
+    -- ROW, written in the same transaction as the return. It has no way
+    -- to drift.
     --
-    -- Proč: „co je právě venku" se bez něj musí ptát přes self join
+    -- Why: without it "what is out right now" must ask through a self join
     --   LEFT JOIN rentals z ON z.re_rent_id = r.re_id WHERE z.re_id IS NULL
-    -- a to je v šesti místech aplikace. S příznakem je to jeden index
-    -- (re_open) a plán type=ref, místo spojení tabulky se sebou.
+    -- and that is in six places of the app. With the flag it is one index
+    -- (re_open) and a type=ref plan, instead of joining the table to itself.
     --
-    -- Poctivě: na čtvrt milionu řádků je OBOJÍ stejně rychlé, 17 ms
-    -- proti 21 ms. Příznak tu tedy není kvůli výkonu na téhle velikosti,
-    -- ale kvůli jednoduchosti dotazů a proto, že cena self joinu roste
-    -- s počtem vrácení, kdežto cena příznaku ne.
+    -- Honestly: on a quarter of a million rows BOTH are equally fast, 17 ms
+    -- against 21 ms. So the flag is not here for performance at this size,
+    -- but for simpler queries and because the cost of the self join grows
+    -- with the number of returns, while the cost of the flag does not.
     re_returned            TINYINT NOT NULL DEFAULT 0,
     re_date                DATETIME NOT NULL,
     re_price               DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     re_allowed_return_date DATE DEFAULT NULL,
     re_note                VARCHAR(255) NOT NULL DEFAULT '',
-    -- Indexy jsou poskládané tak, aby otázky, které aplikace klade
-    -- nejčastěji, šly z indexu bez dohledávání:
-    --   „co má tenhle čtenář venku"      re_user
-    --   „kolik kusů téhle knihy je venku" re_book
-    --   „co je venku, od nejnovějšího"    re_open
+    -- The indexes are composed so that the questions the app asks most
+    -- often are answered from the index without lookups:
+    --   "what does this reader have out"      re_user
+    --   "how many copies of this book are out" re_book
+    --   "what is out, newest first"            re_open
     KEY re_user (re_user, re_returned, re_date),
     KEY re_book (re_book, re_returned, re_date),
     KEY re_open (re_operation, re_returned, re_date),
@@ -130,11 +133,11 @@ CREATE TABLE rentals (
     KEY re_rent_id (re_rent_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- ------------------------------------------------- provozní tabulky
+-- --------------------------------------------------- runtime tables
 
--- Session, když není Redis. Backend do ní sahá jediným modulem
--- (api_session_mysql.inc), takže se dá vyměnit za Redis beze změny
--- zbytku aplikace.
+-- Sessions, when there is no Redis. The backend touches it from a single
+-- module (api_session.inc), so it can be swapped for Redis without
+-- changing the rest of the app.
 CREATE TABLE sessions (
     se_key     CHAR(64)  NOT NULL PRIMARY KEY,
     se_us_id   INT       NOT NULL,
@@ -144,13 +147,13 @@ CREATE TABLE sessions (
     KEY se_touched (se_touched)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- Neúspěšné přihlášení. Dva klíče: 'ip:1.2.3.4' a 'user:jmeno'.
+-- Failed logins. Two keys: 'ip:1.2.3.4' and 'user:name'.
 --
--- Podle IP samotné to nejde, protože za jednou adresou sedí celá firma
--- i celý mobilní operátor. Podle jména samotného je to horší než nic,
--- protože útočník pětkrát selže na 'admin' a zamkne ho právoplatnému
--- uživateli. Proto obojí zvlášť — a účet se NIKDY nezamyká natrvalo,
--- jen se odmítá v časovém okně.
+-- By IP alone it does not work, because a whole company or a whole mobile
+-- operator sits behind one address. By name alone it is worse than
+-- nothing, because an attacker fails five times on 'admin' and locks out
+-- the rightful user. Hence both separately — and an account is NEVER
+-- locked permanently, only refused within a time window.
 CREATE TABLE login_fails (
     lf_id   INT AUTO_INCREMENT PRIMARY KEY,
     lf_key  VARCHAR(64) NOT NULL,

@@ -1,18 +1,18 @@
 <!DOCTYPE html>
-<html lang="cs" class="layout-menu-fixed layout-compact"
+<html lang="en" class="layout-menu-fixed layout-compact"
       data-assets-path="vendor/" data-template="vertical-menu-template-free">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Knihovna</title>
+<title>Library</title>
 
 <!--
-  POŘADÍ STYLŮ JE TU PODSTATNÉ, ne estetické. Bootstrap má
-  `.modal { display: none }`, my `.modal { display: flex }`. Stejná
-  specifičnost, takže rozhoduje pořadí: náš app.css musí být POSLEDNÍ,
-  jinak zmizí každý dialog — editace knihy i výběr čtenáře — a vypadá
-  to na chybu frameworku. Totéž, jen bez následků, platí pro .card,
-  .badge, .btn a .menu.
+  THE ORDER OF STYLES MATTERS HERE, it is not aesthetic. Bootstrap has
+  `.modal { display: none }`, we have `.modal { display: flex }`. Same
+  specificity, so order decides: our app.css must be LAST, otherwise
+  every dialog disappears — book editing and the reader picker — and it
+  looks like a framework bug. The same, only without consequences,
+  applies to .card, .badge, .btn and .menu.
 -->
 <link rel="stylesheet" href="vendor/fonts/iconify-icons.css">
 <link rel="stylesheet" href="vendor/css/core.css">
@@ -25,20 +25,20 @@
   <div class="layout-container">
 
     <aside id="layout-menu" class="layout-menu menu-vertical menu bg-menu-theme">
-      <!-- Sneat sem ve svých ukázkách dává ještě třídu `demo`. Ta se
-           obsluhuje z assets/css/demo.css, což je styl JEJICH ukázkových
-           stránek, ne šablony — a ten nebalíme. Rozměry značky jsou proto
-           v našem app.css. -->
+      <!-- In its samples Sneat also puts the class `demo` here. It is served
+           from assets/css/demo.css, the style of THEIR sample pages, not of
+           the template — and we do not bundle it. The brand sizes are
+           therefore in our app.css. -->
       <div class="app-brand">
         <span class="app-brand-logo"><i class="bx bx-book fs-3 text-primary"></i></span>
-        <span class="app-brand-text menu-text fw-bold ms-2">Knihovna</span>
+        <span class="app-brand-text menu-text fw-bold ms-2">Library</span>
         <a href="javascript:void(0);" class="layout-menu-toggle menu-link text-large ms-auto">
           <i class="bx bx-chevron-left bx-sm align-middle"></i>
         </a>
       </div>
       <div class="menu-inner-shadow"></div>
-      <!-- Naše okno. Položky sem doplní fragment menu.inc z BFF, takže
-           při načtení stránky je prázdné. -->
+      <!-- Our window. The menu.inc fragment from the BFF fills in the
+           items, so it is empty when the page loads. -->
       <div id="left_menu" class="menu-inner py-1"></div>
     </aside>
 
@@ -59,15 +59,18 @@
   <div class="layout-overlay layout-menu-toggle"></div>
 </div>
 
-<!-- Okno pro komponenty v překryvu. Zavírá se na klientovi. -->
+<!-- The window for components in the overlay. Closed on the client. -->
 <div id="overlay"></div>
 
-<!-- Sem píše Fw.notify. Nesmí po startu zůstat viset prázdné. -->
+<!-- Chat with the agent (docs/18). The BFF fills it for whoever has the permission. -->
+<div id="chat"></div>
+
+<!-- Fw.notify writes here. It must not stay hanging empty after start. -->
 <div id="fw_error" style="display:none"></div>
 
 <script src="vendor/js/helpers.js"></script>
-<!-- Přejmenováno ze sneatího config.js: stejné jméno jako NAŠE konfigurace
-     instalace, a to plete instaláky i .gitignore. -->
+<!-- Renamed from Sneat's config.js: the same name as OUR installation
+     config, which confuses the installers and .gitignore. -->
 <script src="vendor/js/sneat-config.js"></script>
 <script src="vendor/libs/popper/popper.js"></script>
 <script src="vendor/js/bootstrap.js"></script>
@@ -77,6 +80,12 @@
 
 <script src="config.js"></script>
 <script src="fw.js"></script>
+<!-- The framework's texts in other languages; the language is <html lang>
+     or Fw.init({ lang }) in config.js. -->
+<script src="fw-texts.js"></script>
+<!-- Optional: agent messages and their confirmation (docs/16). -->
+<script src="fw-agent.js"></script>
+<script src="fw-chat.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

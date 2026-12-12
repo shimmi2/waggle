@@ -1,30 +1,37 @@
 <?php
-/* build.php — vygeneruje doc/index.html z docs/*.md a README.md.
-   Spuštění:  php doc/build.php
-   Podporuje podmnožinu Markdownu, kterou dokumentace skutečně používá:
-   nadpisy, odstavce, seznamy, tabulky, bloky kódu, inline kód,
-   tučné, kurzívu a odkazy. Žádná knihovna. */
+/* build.php — generates doc/index.html (English, from docs/en/*.md) and
+   doc/cs.html (Czech, from docs/*.md).
+   Run:  php doc/build.php
+
+   Both language versions must have the same chapters and, in each
+   chapter, the same sequence of heading levels. If not, nothing is
+   written and the script exits with 1 — a change belongs in both
+   languages in one step.
+   Supports the subset of Markdown the docs actually use: headings,
+   paragraphs, lists, tables, code blocks, inline code, bold, italics
+   and links. No library. */
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 $root = dirname(__DIR__);
-$files = glob("$root/docs/*.md");
-sort($files);
+define('ROOT', $root);
 
-/* Escapuje se z knihovny, ať je v repozitáři jediná implementace.
-   Generátor jinak s Waggle nic společného nemá — io.inc je právě ta
-   část, která o protokolu neví. */
+/* Escaping comes from the library, so the repository has a single
+   implementation. Otherwise the generator has nothing to do with
+   Waggle — io.inc is exactly the part that knows nothing about the
+   protocol. */
 require_once dirname(__DIR__) . '/io.inc';
 
-/* inline: `kód`, **tučně**, *kurzíva*, [text](odkaz) */
+/* inline: `code`, **bold**, *italics*, [text](link) */
 function inline(string $t): string {
-    /* Pozor: procházíme po bajtech, ale escapovat se musí až celý úsek.
-       htmlspecialchars() nad jedním bajtem vícebajtového znaku ho
-       s ENT_SUBSTITUTE nahradí za U+FFFD a rozsype diakritiku. */
+    /* Beware: we walk byte by byte, but only the whole segment may be
+       escaped. htmlspecialchars() over one byte of a multibyte character
+       replaces it with U+FFFD under ENT_SUBSTITUTE and scatters the
+       diacritics. */
     $out = ''; $plain = ''; $i = 0; $n = strlen($t);
     $flush = function () use (&$out, &$plain) { $out .= esc($plain); $plain = ''; };
     while ($i < $n) {
-        if ($t[$i] === '`') {                          // kód má přednost
+        if ($t[$i] === '`') {                          // code takes precedence
             $e = strpos($t, '`', $i + 1);
             if ($e !== false) {
                 $flush();
@@ -55,8 +62,14 @@ function inline(string $t): string {
                 if ($p !== false) {
                     $label = substr($t, $i + 1, $c - $i - 1);
                     $href  = substr($t, $c + 2, $p - $c - 2);
-                    /* odkaz na jinou kapitolu -> kotva na téže stránce */
-                    if (preg_match('/^(\d\d)-[a-z-]+\.md$/', $href, $m)) $href = '#k' . $m[1];
+                    /* a link to another chapter -> an anchor on the same page; another
+                       relative link -> recomputed from the source directory to doc/ */
+                    if (preg_match('/^(\d\d)-[a-z0-9-]+\.md(?:#(.*))?$/', $href, $m))
+                        $href = '#k' . $m[1] . (isset($m[2]) ? '-' . $m[2] : '');
+                    elseif ($href[0] === '#')
+                        $href = '#' . $GLOBALS['MD_ANCHOR'] . '-' . substr($href, 1);
+                    elseif (!preg_match('~^[a-z]+:~', $href))
+                        $href = rel_to_doc($GLOBALS['MD_DIR'] . '/' . $href);
                     $flush();
                     $out .= '<a href="' . esc($href) . '">' . inline($label) . '</a>';
                     $i = $p + 1; continue;
@@ -67,6 +80,22 @@ function inline(string $t): string {
     }
     $flush();
     return $out;
+}
+
+/* GitHub's heading slug: lower case, without punctuation, spaces to dashes. */
+function slug(string $h): string {
+    $h = mb_strtolower(trim($h), 'UTF-8');
+    return str_replace(' ', '-', preg_replace('/[^\p{L}\p{N} _-]/u', '', $h));
+}
+
+/* A path relative to the repository, as seen from doc/. */
+function rel_to_doc(string $path): string {
+    $parts = [];
+    foreach (explode('/', $path) as $p) {
+        if ($p === '..') array_pop($parts);
+        elseif ($p !== '.' && $p !== '') $parts[] = $p;
+    }
+    return '../' . implode('/', array_slice($parts, count(explode('/', trim(ROOT, '/')))));
 }
 
 function table_row(string $line, string $cell): string {
@@ -83,7 +112,7 @@ function render_md(string $md, string $anchor): string {
     while ($i < $n) {
         $l = $lines[$i];
 
-        if (substr($l, 0, 3) === '```') {              // blok kódu
+        if (substr($l, 0, 3) === '```') {              // code block
             $i++; $buf = [];
             while ($i < $n && substr($lines[$i], 0, 3) !== '```') $buf[] = $lines[$i++];
             $i++;
@@ -96,7 +125,8 @@ function render_md(string $md, string $anchor): string {
                 $first_h1 = false;
                 $out .= "<h2 id=\"$anchor\">$txt</h2>\n";
             } else {
-                $out .= '<h' . min($lvl + 1, 5) . ">$txt</h" . min($lvl + 1, 5) . ">\n";
+                $h = min($lvl + 1, 5);
+                $out .= "<h$h id=\"$anchor-" . esc(slug($m[2])) . "\">$txt</h$h>\n";
             }
             $i++; continue;
         }
@@ -136,7 +166,7 @@ function render_md(string $md, string $anchor): string {
         }
         if (trim($l) === '') { $i++; continue; }
 
-        $buf = [];                                     // odstavec
+        $buf = [];                                     // paragraph
         while ($i < $n && trim($lines[$i]) !== ''
                && !preg_match('/^(#{1,4}\s|```|\s*[*-]\s|\d+\.\s|>\s)/', $lines[$i])
                && !(strpos($lines[$i], '|') !== false && isset($lines[$i + 1])
@@ -147,21 +177,74 @@ function render_md(string $md, string $anchor): string {
     return $out;
 }
 
-/* ---- sestavení stránky ---- */
-$nav = ''; $body = '';
-foreach ($files as $f) {
-    $base = basename($f, '.md');
-    if (!preg_match('/^(\d\d)-(.*)$/', $base, $m)) continue;
-    $md = file_get_contents($f);
-    preg_match('/^#\s+(.*)$/m', $md, $t);
-    $title = trim(preg_replace('/^\d+\s*—\s*/u', '', $t[1] ?? $base));
-    $nav  .= '    <li><a href="#k' . $m[1] . '"><span class="n">' . $m[1] . '</span> '
-           . esc($title) . "</a></li>\n";
-    $body .= '<section id="k' . $m[1] . "\">\n" . render_md($md, 'k' . $m[1]) . "</section>\n";
+/* ---- languages ---- */
+$LANGS = [
+    'en' => ['dir' => "$root/docs/en", 'out' => 'index.html', 'other' => '<a href="cs.html">Česky</a>',
+             'TITLE' => 'Waggle — commands over the wire', 'TOC' => 'Contents',
+             'EYEBROW' => 'Documentation · v1 · generated ' . date('Y-m-d'),
+             'THESIS' => 'A thin client over PHP. The server sends <strong>commands</strong> and finished pieces of HTML, '
+                       . 'the client applies them to the DOM. No build step, no dependencies, no SPA router.',
+             'CAP' => 'One batch, NDJSON, one line', 'SAVED' => 'Saved.', 'OVERVIEW' => 'Overview',
+             'FOOTER' => 'Generated from <code>docs/en/*.md</code> by <code>php doc/build.php</code>. '
+                       . 'The source is markdown, this page is only output — do not edit it by hand.'],
+    'cs' => ['dir' => "$root/docs", 'out' => 'cs.html', 'other' => '<a href="index.html">English</a>',
+             'TITLE' => 'Waggle — příkazy po drátě', 'TOC' => 'Obsah',
+             'EYEBROW' => 'Dokumentace · v1 · generováno ' . date('j. n. Y'),
+             'THESIS' => 'Tenký klient nad PHP. Server posílá <strong>příkazy</strong> a hotové kusy HTML, '
+                       . 'klient je aplikuje na DOM. Žádný build step, žádné závislosti, žádný SPA router.',
+             'CAP' => 'Jedna dávka, NDJSON, jeden řádek', 'SAVED' => 'Uloženo.', 'OVERVIEW' => 'Přehled',
+             'FOOTER' => 'Generováno z <code>docs/*.md</code> příkazem <code>php doc/build.php</code>. '
+                       . 'Zdroj je markdown, tahle stránka je jen výstup — needituj ji ručně.'],
+];
+
+/* Chapter number => file, and the outline of a chapter: heading levels
+   outside code blocks, e.g. "1 2 2 3 2". */
+function chapters(string $dir): array {
+    $out = [];
+    foreach (glob("$dir/*.md") as $f)
+        if (preg_match('/^(\d\d)-[a-z0-9-]+\.md$/', basename($f), $m)) $out[$m[1]] = $f;
+    ksort($out);
+    return $out;
+}
+function outline(string $md): string {
+    $lv = []; $code = false;
+    foreach (explode("\n", $md) as $l) {
+        if (substr($l, 0, 3) === '```') { $code = !$code; continue; }
+        if (!$code && preg_match('/^(#{1,4})\s/', $l, $m)) $lv[] = strlen($m[1]);
+    }
+    return implode(' ', $lv);
 }
 
+/* ---- parity check ---- */
+$en = chapters($LANGS['en']['dir']); $cs = chapters($LANGS['cs']['dir']);
+$errors = [];
+foreach (array_diff_key($cs, $en) as $n => $f) $errors[] = "chapter $n has no English version";
+foreach (array_diff_key($en, $cs) as $n => $f) $errors[] = "chapter $n has no Czech version";
+foreach (array_intersect_key($en, $cs) as $n => $f) {
+    $a = outline(file_get_contents($f)); $b = outline(file_get_contents($cs[$n]));
+    if ($a !== $b) $errors[] = "chapter $n: headings differ\n    en: $a\n    cs: $b";
+}
+if ($errors) {
+    fwrite(STDERR, "The language versions differ, nothing written:\n  " . implode("\n  ", $errors) . "\n");
+    exit(1);
+}
+
+/* ---- page assembly ---- */
 $tpl = file_get_contents(__DIR__ . '/template.html');
-$html = str_replace(['{{NAV}}', '{{BODY}}', '{{DATE}}'],
-                    [$nav, $body, date('j. n. Y')], $tpl);
-file_put_contents(__DIR__ . '/index.html', $html);
-printf("doc/index.html: %d kapitol, %d kB\n", count($files), round(strlen($html) / 1024));
+foreach ($LANGS as $lang => $L) {
+    $nav = ''; $body = '';
+    foreach (chapters($L['dir']) as $n => $f) {
+        $md = file_get_contents($f);
+        $GLOBALS['MD_DIR'] = dirname($f); $GLOBALS['MD_ANCHOR'] = 'k' . $n;
+        preg_match('/^#\s+(.*)$/m', $md, $t);
+        $title = trim(preg_replace('/^\d+\s*—\s*/u', '', $t[1] ?? basename($f)));
+        $nav  .= '    <li><a href="#k' . $n . '"><span class="n">' . $n . '</span> '
+               . esc($title) . "</a></li>\n";
+        $body .= '<section id="k' . $n . "\">\n" . render_md($md, 'k' . $n) . "</section>\n";
+    }
+    $rep = ['{{NAV}}' => $nav, '{{BODY}}' => $body, '{{LANG}}' => $lang, '{{OTHER}}' => $L['other']];
+    foreach (['TITLE', 'TOC', 'EYEBROW', 'THESIS', 'CAP', 'SAVED', 'OVERVIEW', 'FOOTER'] as $k) $rep["{{{$k}}}"] = $L[$k];
+    $html = strtr($tpl, $rep);
+    file_put_contents(__DIR__ . '/' . $L['out'], $html);
+    printf("doc/%s: %d chapters, %d kB\n", $L['out'], count(chapters($L['dir'])), round(strlen($html) / 1024));
+}

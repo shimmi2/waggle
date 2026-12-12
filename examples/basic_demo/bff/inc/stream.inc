@@ -1,12 +1,13 @@
 <?php
-/* stream.inc — push kanály. Věc PROJEKTU, ne frameworku:
-   framework umí jen fw_publish(), kde se berou tokeny je na aplikaci.
-   Nastavení (porty, URL, TTL) je v config.inc. */
+/* stream.inc — push channels. A matter of the PROJECT, not the
+   framework: the framework only does fw_publish(); where tokens come
+   from is up to the app. Settings (ports, URL, TTL) are in config.inc. */
 
 
-/* URL odběru se odvozuje z hostu, na kterém aplikace běží. Kdyby byla
-   natvrdo, rozešly by se simek.info a www.simek.info a vznikl by
-   zbytečný cross-origin problém. Host je vstup od klienta -> kontrola. */
+/* The subscribe URL is derived from the host the app runs on. If it
+   were hard-coded, example.com and www.example.com would drift apart and
+   a needless cross-origin problem would arise. Host is client input ->
+   check it. */
 function stream_sub_url(): string {
     static $OK = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-';
     $h = (string)($_SERVER['HTTP_HOST'] ?? '');
@@ -16,13 +17,13 @@ function stream_sub_url(): string {
     return 'https://' . $h . ':' . STREAM_SUB_PORT . '/nchan/sub';
 }
 
-/* Token pro dvojici (session, kanál). Jednoúčelový a neuhodnutelný —
-   session token by skončil v access logu nginxu.
+/* A token for the pair (session, channel). Single-purpose and
+   unguessable — the session token would end up in nginx's access log.
 
-   POZOR, tohle je DEMO úložiště. Dva souběžné požadavky si můžou
-   navzájem přepsat soubor, protože tu není zamykání. V produkci sem
-   patří Redis nebo databáze, ne JSON na disku. */
-function stream_token(string $session, string $name, string $co = 't'): string {
+   NOTE, this is a DEMO store. Two concurrent requests can overwrite each
+   other's file, because there is no locking. In production Redis or a
+   database belongs here, not JSON on disk. */
+function stream_token(string $session, string $name, string $what = 't'): string {
     if ($session === '' || !is_word($name)) return '';
 
     $all = json_decode((string)@file_get_contents(STREAM_STORE), true);
@@ -38,19 +39,20 @@ function stream_token(string $session, string $name, string $co = 't'): string {
     $all[$key]['exp'] = $now + STREAM_TTL;
 
     file_put_contents(STREAM_STORE, json_encode($all));
-    return $all[$key][$co];
+    return $all[$key][$what];
 }
 
-/* Klíč pro podpis dávky. JINÁ hodnota než token kanálu, a to schválně:
-   token je zároveň jméno kanálu, takže ho zná každý, kdo do něj smí
-   publikovat. Klíč jde ke klientovi jen příkazem subscribe, tedy
-   odpovědí serveru, a kanálem nikdy neprojde. Bez něj propustí klient
-   z pushe jen kreslení, které neumí spustit kód — html mezi ně nepatří. */
+/* The key for signing a batch. A DIFFERENT value from the channel token,
+   on purpose: the token is also the channel name, so everyone allowed to
+   publish knows it. The key reaches the client only through the
+   subscribe command, i.e. a server response, and never travels through
+   the channel. Without it the client lets through from push only drawing
+   that cannot run code — html is not among it. */
 function stream_key(string $session, string $name = 'main'): string {
     return stream_token($session, $name, 'k');
 }
 
-/* Příkaz, kterým server řekne klientovi, kde má poslouchat. */
+/* The command by which the server tells the client where to listen. */
 function stream_subscribe_cmd(string $session, string $name = 'main'): array {
     return ['op' => 'subscribe', 'name' => $name,
             'url'   => stream_sub_url(),
@@ -58,8 +60,8 @@ function stream_subscribe_cmd(string $session, string $name = 'main'): array {
             'key'   => stream_key($session, $name)];
 }
 
-/* Spustí workera na pozadí. Token jde dočasným souborem, NE přes argv —
-   argv je v `ps` vidět všem uživatelům stroje. */
+/* Starts a background worker. The token goes through a temporary file,
+   NOT argv — argv is visible in `ps` to all users of the machine. */
 function stream_spawn(string $worker, array $args): void {
     $tmp = tempnam(sys_get_temp_dir(), 'fwjob');
     chmod($tmp, 0600);

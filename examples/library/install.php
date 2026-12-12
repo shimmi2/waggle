@@ -1,52 +1,55 @@
 <?php
 /* =====================================================================
- *  install.php — webový instalák, VÝHRADNĚ na vyzkoušení
+ *  install.php — web installer, STRICTLY for trying it out
  *
- *  Co dělá: zeptá se na přístup k databázi, vytvoří schéma, nahraje
- *  ukázková data, založí admina a napíše tři konfigurace na místo, kde
- *  příklad leží. Nic nikam nekopíruje.
+ *  What it does: asks for database access, creates the schema, loads the
+ *  sample data, creates an admin and writes three configurations where
+ *  the example lies. It copies nothing anywhere.
  *
- *  Co NEdělá: neoddělí vrstvy na tři domény, neřeší SSE ani nchan,
- *  nevytvoří runtime účet databáze, nenastaví webserver. Na to je
- *  install.sh.
+ *  What it does NOT do: separate the layers onto three domains, deal
+ *  with SSE or nchan, create a runtime database account, configure the
+ *  web server. install.sh is for that.
  *
- *  BEZPEČNOST, a čtěte to prosím celé:
+ *  SECURITY, and please read all of it:
  *
- *  Tenhle soubor umí založit databázi a admina. Dokud leží ve webu, je
- *  to vzdálené převzetí serveru pro kohokoli, kdo na něj trefí. Proto:
+ *  This file can create a database and an admin. As long as it lies on
+ *  the web, it is a remote server takeover for anyone who hits it. So:
  *
- *    - odmítne běžet, dokud vedle něj neleží soubor INSTALL_ALLOWED —
- *      ten vytvoří jen ten, kdo má k serveru přístup (SSH, FTP, správce
- *      souborů hostingu), takže čerstvou instalaci nedokončí cizí,
- *    - odmítne běžet, když už config.inc existuje (instalace hotova),
- *    - po dokončení smaže INSTALL_ALLOWED i sám sebe a ověří si to
- *      stažením přes HTTP.
+ *    - it refuses to run until a file INSTALL_ALLOWED lies next to it —
+ *      only someone with access to the server (SSH, FTP, the hosting's
+ *      file manager) can create it, so a stranger cannot finish a fresh
+ *      installation,
+ *    - it refuses to run when config.inc already exists (installed),
+ *    - when finished it deletes INSTALL_ALLOWED and itself and verifies
+ *      that by downloading over HTTP.
  *
- *  HTTPS nevynucuje. Jak se k serveru přenáší heslo, je věc nasazení
- *  a toho, kdo server spravuje — instalák mu do toho nemluví.
+ *  It does not enforce HTTPS. How the password travels to the server is
+ *  a matter of the deployment and of whoever runs the server — the
+ *  installer does not interfere.
  *
- *  Přístupové údaje pro vytvoření schématu se NIKAM nezapisují. Žijí jen
- *  v té jedné POST proměnné a do config.inc se nedostanou.
+ *  The credentials used to create the schema are written NOWHERE. They
+ *  live only in that one POST variable and never reach config.inc.
  * ===================================================================== */
 
 declare(strict_types=1);
 @ini_set('display_errors', '0');
 
-const KROK_DIR  = __DIR__;
-const CFG_API   = KROK_DIR . '/api/config.inc';
-const CFG_BFF   = KROK_DIR . '/bff/config.inc';
-const CFG_APP   = KROK_DIR . '/app/config.js';
-const POVOLENI  = KROK_DIR . '/INSTALL_ALLOWED';
+const BASE_DIR  = __DIR__;
+const CFG_API   = BASE_DIR . '/api/config.inc';
+const CFG_BFF   = BASE_DIR . '/bff/config.inc';
+const CFG_APP   = BASE_DIR . '/app/config.js';
+const ALLOWED   = BASE_DIR . '/INSTALL_ALLOWED';
 
-/* Escapování z knihovny. Instalák měl vlastní, pojmenované jedním
-   písmenem, a nemělo ENT_SUBSTITUTE — bez něj vrací htmlspecialchars()
-   pro neplatné UTF-8 PRÁZDNÝ řetězec. Kdo by měl ve jménu databáze nebo
-   v hesle špatný bajt, přišel by o celé políčko a nedozvěděl se proč.
+/* Escaping from the library. The installer used to have its own, named
+   with one letter, without ENT_SUBSTITUTE — without it htmlspecialchars()
+   returns an EMPTY string for invalid UTF-8. Whoever had a bad byte in
+   the database name or the password would lose the whole field and never
+   learn why.
 
-   post() naopak zůstává vlastní, a schválně: čte JEN z $_POST, kdežto
-   in_str() bere i z GET. Do instaláku se píše heslo k databázi a to
-   nesmí projít URL, kde by skončilo v access logu i v historii
-   prohlížeče. */
+   post() on the other hand stays our own, deliberately: it reads ONLY
+   from $_POST, whereas in_str() takes GET too. The database password is
+   typed into the installer and it must not travel in a URL, where it
+   would end up in the access log and the browser history. */
 require __DIR__ . '/api/inc/io.inc';
 
 function post(string $k, int $max = 512): string {
@@ -54,41 +57,42 @@ function post(string $k, int $max = 512): string {
     return str_replace("\0", '', substr($v, 0, $max));
 }
 
-/* ---- odmítnutí ------------------------------------------------------ */
-$blok = null;
+/* ---- refusal ------------------------------------------------------- */
+$block = null;
 if (is_file(CFG_API))
-    $blok = 'Instalace už proběhla — <code>api/config.inc</code> existuje. '
-          . 'Jestli chceš instalovat znovu, smaž ho ručně; tenhle instalák '
-          . 'hotovou instalaci nepřepíše, aby ji nešlo přepsat zvenčí.';
+    $block = 'The installation has already run — <code>api/config.inc</code> exists. '
+           . 'If you want to install again, delete it by hand; this installer '
+           . 'does not overwrite a finished installation, so it cannot be overwritten from outside.';
 
-/* Důkaz, že instalaci spouští správce serveru, a ne první, kdo na
-   install.php trefí. Soubor se nedá vytvořit z webu, jen přístupem
-   k disku; obsah je jedno, stačí prázdný. */
-if ($blok === null && !is_file(POVOLENI))
-    $blok = 'Instalace není povolená. Vytvoř v adresáři příkladu prázdný soubor '
-          . '<code>INSTALL_ALLOWED</code> (třeba <code>touch INSTALL_ALLOWED</code>, '
-          . 'nebo ho nahraj přes FTP či správce souborů hostingu) a obnov tuhle stránku. '
-          . 'Je to pojistka, aby čerstvě nahranou instalaci nedokončil někdo cizí. '
-          . 'Po instalaci se soubor smaže sám.';
+/* Proof that the server admin runs the installation, not the first
+   person to hit install.php. The file cannot be created from the web,
+   only with disk access; its content does not matter, empty is enough. */
+if ($block === null && !is_file(ALLOWED))
+    $block = 'Installation is not allowed. Create an empty file '
+           . '<code>INSTALL_ALLOWED</code> in the example directory (e.g. <code>touch INSTALL_ALLOWED</code>, '
+           . 'or upload it via FTP or the hosting\'s file manager) and reload this page. '
+           . 'It is a safeguard so that a stranger cannot finish a freshly uploaded installation. '
+           . 'The file deletes itself after installation.';
 
-/* ---- prostředí ----------------------------------------------------- */
-$kontroly = [
-    ['PHP 8.1 nebo novější', PHP_VERSION_ID >= 80100, PHP_VERSION],
-    ['rozšíření pdo_mysql',  extension_loaded('pdo_mysql'), 'pro databázi'],
-    ['rozšíření curl',       extension_loaded('curl'), 'BFF s ním volá API'],
-    ['rozšíření redis',      extension_loaded('redis'), 'volitelné, bez něj jde session do MySQL'],
-    ['zápis do api/',        is_writable(KROK_DIR . '/api'), 'sem se píše config.inc'],
-    ['zápis do bff/',        is_writable(KROK_DIR . '/bff'), 'sem taky'],
-    ['zápis do app/',        is_writable(KROK_DIR . '/app'), 'sem config.js'],
-    ['knihovna fw.inc',      is_file(KROK_DIR . '/bff/fw.inc'), 'rozváží fwdeploy.sh'],
-    ['knihovna fw.js',       is_file(KROK_DIR . '/app/fw.js'), 'taky'],
+/* ---- environment --------------------------------------------------- */
+$checks = [
+    ['PHP 8.1 or newer',      PHP_VERSION_ID >= 80100, PHP_VERSION, true],
+    ['pdo_mysql extension',   extension_loaded('pdo_mysql'), 'for the database', true],
+    ['curl extension',        extension_loaded('curl'), 'the BFF calls the API with it', true],
+    ['redis extension',       extension_loaded('redis'), 'optional, without it sessions go to MySQL', false],
+    ['write to api/',         is_writable(BASE_DIR . '/api'), 'config.inc is written here', true],
+    ['write to bff/',         is_writable(BASE_DIR . '/bff'), 'here too', true],
+    ['write to app/',         is_writable(BASE_DIR . '/app'), 'config.js goes here', true],
+    ['library fw.inc',        is_file(BASE_DIR . '/bff/fw.inc'), 'fwdeploy.sh distributes it', true],
+    ['library fw.js',         is_file(BASE_DIR . '/app/fw.js'), 'likewise', true],
 ];
-$povinne_ok = true;
-foreach ($kontroly as $k) if (!$k[1] && strpos($k[2], 'volitelné') === false) $povinne_ok = false;
+$required_ok = true;
+foreach ($checks as $k) if (!$k[1] && $k[3]) $required_ok = false;
 
-/* Je něco, co nemá být veřejné, opravdu veřejné? Neptáme se serveru na
-   konfiguraci — zkusíme to stáhnout, protože jen to je důkaz. */
-function zkus_stahnout(string $rel): ?int {
+/* Is something that must not be public really public? We do not ask the
+   server for its configuration — we try to download it, because only
+   that is proof. */
+function try_download(string $rel): ?int {
     $base = (($_SERVER['HTTPS'] ?? '') !== '' ? 'https' : 'http') . '://'
           . ($_SERVER['HTTP_HOST'] ?? 'localhost')
           . rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/') . '/';
@@ -96,69 +100,70 @@ function zkus_stahnout(string $rel): ?int {
     curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 4,
                            CURLOPT_NOBODY => false, CURLOPT_SSL_VERIFYPEER => false]);
     curl_exec($c);
-    $kod = (int)curl_getinfo($c, CURLINFO_HTTP_CODE);
+    $code = (int)curl_getinfo($c, CURLINFO_HTTP_CODE);
     curl_close($c);
-    return $kod ?: null;
+    return $code ?: null;
 }
 
-$hotovo = false; $chyba = null; $smazan = null; $vystaveno = [];
+$done = false; $error = null; $deleted = null; $exposed = [];
 
-/* ---- instalace ----------------------------------------------------- */
-if ($blok === null && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $povinne_ok) {
-    $host  = post('db_host', 128) ?: 'localhost';
-    $dbnam = post('db_name', 64);
-    $duser = post('prov_user', 64);
-    $dpass = post('prov_pass', 256);
-    $admin = post('admin_login', 64) ?: 'admin';
-    $apass = post('admin_pass', 256);
-    $profil= post('profil', 16) === 'mestska' ? 'mestska' : 'mala';
-    $demo  = isset($_POST['demo_hesla']);
-    $rhost = post('redis_host', 128);
+/* ---- installation -------------------------------------------------- */
+if ($block === null && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $required_ok) {
+    $host    = post('db_host', 128) ?: 'localhost';
+    $dbname  = post('db_name', 64);
+    $duser   = post('prov_user', 64);
+    $dpass   = post('prov_pass', 256);
+    $admin   = post('admin_login', 64) ?: 'admin';
+    $apass   = post('admin_pass', 256);
+    $profile = post('profile', 16) === 'city' ? 'city' : 'small';
+    $demo    = isset($_POST['demo_passwords']);
+    $rhost   = post('redis_host', 128);
 
     try {
-        if ($dbnam === '' || !preg_match('/^[A-Za-z0-9_]+$/', $dbnam))
-            throw new RuntimeException('Jméno databáze smí být jen písmena, číslice a podtržítko.');
+        if ($dbname === '' || !preg_match('/^[A-Za-z0-9_]+$/', $dbname))
+            throw new RuntimeException('The database name may contain only letters, digits and underscore.');
         if (strlen($apass) < 8)
-            throw new RuntimeException('Heslo správce musí mít aspoň osm znaků.');
+            throw new RuntimeException('The admin password must have at least eight characters.');
 
         $dsn = "mysql:host=$host;charset=utf8mb4";
         $db = new PDO($dsn, $duser, $dpass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-        $db->exec("CREATE DATABASE IF NOT EXISTS `$dbnam` CHARACTER SET utf8mb4");
-        $db->exec("USE `$dbnam`");
+        $db->exec("CREATE DATABASE IF NOT EXISTS `$dbname` CHARACTER SET utf8mb4");
+        $db->exec("USE `$dbname`");
 
-        /* Celý soubor jedním exec(). PDO s mysqlnd zvládne víc příkazů
-           v jednom volání a chybu OHLÁSÍ i v tom pozdějším — ověřeno.
+        /* The whole file in one exec(). PDO with mysqlnd handles several
+           statements in one call and REPORTS an error in a later one too —
+           verified.
 
-           Rozsekávat si to sám jsem zkoušel a byla to chyba: naivní
-           dělení podle „;\n" s přeskočením bloků začínajících na „--"
-           zahodí každý příkaz, před kterým je komentář. Ze sedmi tabulek
-           vznikla jedna a instalace to ohlásila až o tři soubory dál
-           jako „Table acls doesn't exist". Kdo tohle potřebuje dělit,
-           musí napsat parser, který rozumí řetězcům — a na to není
-           důvod, když to databáze umí sama. */
+           Splitting it myself was tried and was a mistake: naive splitting
+           on ";\n" while skipping blocks starting with "--" drops every
+           statement preceded by a comment. Seven tables became one and the
+           installation reported it three files later as "Table acls
+           doesn't exist". Whoever needs to split this must write a parser
+           that understands strings — and there is no reason to, when the
+           database can do it itself. */
         foreach (['01-schema', '02-catalog', '03-books', '04-users'] as $f)
-            $db->exec((string)file_get_contents(KROK_DIR . "/sql/$f.sql"));
+            $db->exec((string)file_get_contents(BASE_DIR . "/sql/$f.sql"));
 
-        /* A hned si to ověřit. Polovičatě naimportovaná databáze, o které
-           instalák tvrdí, že je hotová, je to nejhorší, co může vzniknout:
-           aplikace se pak rozbíjí až u třetí obrazovky a nikdo netuší, že
-           chyba je v instalaci. */
-        $ceka = ['acls' => 5, 'genres' => 9, 'books' => 60, 'users' => 14,
-                 'rentals' => 0, 'sessions' => 0, 'login_fails' => 0];
-        $chybi = [];
-        foreach ($ceka as $tab => $min) {
+        /* And verify it right away. A half-imported database the installer
+           claims is finished is the worst possible outcome: the app then
+           breaks only at the third screen and nobody suspects the
+           installation. */
+        $expect = ['acls' => 5, 'genres' => 9, 'books' => 60, 'users' => 14,
+                   'rentals' => 0, 'sessions' => 0, 'login_fails' => 0];
+        $missing = [];
+        foreach ($expect as $tab => $min) {
             try { $n = (int)$db->query("SELECT COUNT(*) FROM `$tab`")->fetchColumn(); }
-            catch (Throwable $e) { $chybi[] = "$tab (tabulka chybí)"; continue; }
-            if ($n < $min) $chybi[] = "$tab ($n řádků, čekal jsem aspoň $min)";
+            catch (Throwable $e) { $missing[] = "$tab (table missing)"; continue; }
+            if ($n < $min) $missing[] = "$tab ($n rows, expected at least $min)";
         }
-        if ($chybi)
-            throw new RuntimeException('Databáze se nenaimportovala celá: '
-                . implode(', ', $chybi) . '. Smaž databázi a zkus to znovu.');
+        if ($missing)
+            throw new RuntimeException('The database was not imported completely: '
+                . implode(', ', $missing) . '. Drop the database and try again.');
 
         $q = $db->prepare("INSERT INTO users (us_login, us_password, us_name, us_acl)
                            VALUES (?,?,?,?)");
-        $q->execute([$admin, password_hash($apass, PASSWORD_DEFAULT), 'Správce',
-                     'rent_books,see_all_rentals,see_statistics,manage_books,manage_users']);
+        $q->execute([$admin, password_hash($apass, PASSWORD_DEFAULT), 'Administrator',
+                     'rent_books,see_all_rentals,see_statistics,manage_books,manage_users,use_agent']);
 
         if ($demo) {
             $h = password_hash('demo', PASSWORD_DEFAULT);
@@ -166,106 +171,108 @@ if ($blok === null && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $povinne_
                ->execute([$h]);
         }
 
-        /* Ukázková historie. Generuje se, ne stahuje — proto je balíček
-           malý bez ohledu na profil.
+        /* Sample history. Generated, not downloaded — that is why the
+           package is small regardless of the profile.
 
-           Volá se PŘÍMO jako funkce, se spojením, které tu už máme.
-           Původně to bylo exec(PHP_BINARY . ' gen-rentals.php') a bylo to
-           špatně ze dvou důvodů: pod PHP-FPM je PHP_BINARY
-           /usr/sbin/php-fpm8.4, tedy správce procesů a ne interpret
-           skriptů (odpovědí je výpis nápovědy php-fpm), a exec() je na
-           sdíleném hostingu běžně v disable_functions. Instalák, který
-           potřebuje shell, na hostingu neproleze — a to je zrovna to
-           prostředí, pro které je určený. */
-        require KROK_DIR . '/sql/gen-rentals.inc';
-        [$dny, $kusu, $ctenaru] = $profil === 'mestska' ? [3650, 6, 400] : [730, 1, 40];
-        $souhrn = gen_rentals($db, $dny, $kusu, $ctenaru);
+           Called DIRECTLY as a function, with the connection we already
+           have. Originally it was exec(PHP_BINARY . ' gen-rentals.php') and
+           that was wrong for two reasons: under PHP-FPM, PHP_BINARY is
+           /usr/sbin/php-fpm8.4, a process manager and not a script
+           interpreter (the answer is php-fpm's help text), and exec() is
+           commonly in disable_functions on shared hosting. An installer
+           that needs a shell does not get through on hosting — and that is
+           exactly the environment it is meant for. */
+        require BASE_DIR . '/sql/gen-rentals.inc';
+        [$days, $copies, $readers] = $profile === 'city' ? [3650, 6, 400] : [730, 1, 40];
+        $summary = gen_rentals($db, $days, $copies, $readers);
 
-        /* ---- konfigurace ------------------------------------------- */
+        /* ---- configuration ------------------------------------------ */
         $base = (($_SERVER['HTTPS'] ?? '') !== '' ? 'https' : 'http') . '://'
               . ($_SERVER['HTTP_HOST'] ?? 'localhost')
               . rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/'), '/');
-        $sab = fn(string $f) => (string)file_get_contents($f);
-        /* Hodnota jde do PHP přes var_export() a do šablony přes callback.
-           Dřív se escapoval jen apostrof a hodnota šla do náhradního
-           řetězce preg_replace: heslo končící \ rozbilo config.inc
-           (parse error) a z hesla ab$1cd se tiše stalo abcd. */
-        $nahrad = function (string $t, array $m): string {
+        $tpl = fn(string $f) => (string)file_get_contents($f);
+        /* The value goes into PHP through var_export() and into the
+           template through a callback. Earlier only the apostrophe was
+           escaped and the value went into the preg_replace replacement
+           string: a password ending in \ broke config.inc (parse error)
+           and the password ab$1cd silently became abcd. */
+        $fill = function (string $t, array $m): string {
             foreach ($m as $k => $v)
                 $t = preg_replace_callback("/define\('" . preg_quote($k, '/') . "',\s*[^)]*\)/",
                                            fn() => "define('$k', $v)", $t, 1);
             return $t;
         };
         $s = fn(string $v) => var_export($v, true);
-        /* Config, který nejde načíst, je horší než žádný: aplikace spadne
-           a nikdo neví proč. Proto se ověří dřív, než se zapíše. */
-        $zapis = function (string $f, string $t): void {
+        /* A config that cannot load is worse than none: the app crashes
+           and nobody knows why. So it is verified before it is written. */
+        $write = function (string $f, string $t): void {
             try { token_get_all($t, TOKEN_PARSE); }
-            catch (ParseError $e) { throw new RuntimeException('Vygenerovaný ' . basename(dirname($f)) . '/'
-                                    . basename($f) . ' nejde načíst: ' . $e->getMessage()); }
+            catch (ParseError $e) { throw new RuntimeException('The generated ' . basename(dirname($f)) . '/'
+                                    . basename($f) . ' cannot be loaded: ' . $e->getMessage()); }
             file_put_contents($f, $t);
         };
 
-        $zapis(CFG_API, $nahrad($sab(KROK_DIR . '/api/config.example.inc'), [
-            'DB_DSN'  => $s("mysql:host=$host;dbname=$dbnam;charset=utf8mb4"),
+        $write(CFG_API, $fill($tpl(BASE_DIR . '/api/config.example.inc'), [
+            'DB_DSN'  => $s("mysql:host=$host;dbname=$dbname;charset=utf8mb4"),
             'DB_USER' => $s($duser),
             'DB_PASS' => $s($dpass),
             'REDIS_HOST' => $s($rhost),
             'BFF_URL' => $s("$base/bff"),
             'UNSAFE_DEMO' => 'true',
         ]));
-        $zapis(CFG_BFF, $nahrad($sab(KROK_DIR . '/bff/config.example.inc'), [
+        $write(CFG_BFF, $fill($tpl(BASE_DIR . '/bff/config.example.inc'), [
             'API_URL'      => $s("$base/api"),
             'FRONTEND_URL' => $s("$base/app"),
-            'BFF_CACHE_DIR'=> $s(sys_get_temp_dir() . '/knihovna-sessions'),
+            'BFF_CACHE_DIR'=> $s(sys_get_temp_dir() . '/library-sessions'),
+            'PUSH_SECRET'  => $s(bin2hex(random_bytes(32))),
             'UNSAFE_DEMO'  => 'true',
         ]));
         file_put_contents(CFG_APP, "window.LIB_BFF_URL = '" . $base . "/bff/';\n");
         @chmod(CFG_API, 0640); @chmod(CFG_BFF, 0640);
 
-        /* ---- dosáhne BFF na API? ----------------------------------
-           Tohle je NEJPRAVDĚPODOBNĚJŠÍ příčina, proč aplikace po
-           instalaci nepojede, a projeví se jako „Služba není dostupná"
-           na přihlašovací obrazovce.
+        /* ---- can the BFF reach the API? ----------------------------
+           This is the MOST LIKELY reason the app will not run after
+           installation, and it shows as "The service is not available"
+           on the login screen.
 
-           Detektor je elegantní sám sebou: instalák běží jako požadavek
-           na tomtéž serveru jako BFF. Když se on odsud na API nedovolá,
-           nedovolá se ani BFF — protože server obsluhuje jeden požadavek
-           po druhém a ten druhý nemá kdo vzít.
+           The detector is neat in itself: the installer runs as a request
+           on the same server as the BFF. If it cannot reach the API from
+           here, neither can the BFF — because the server handles one
+           request after another and nobody is free to take the second.
 
-           Přesně to dělá `php -S` bez PHP_CLI_SERVER_WORKERS. */
+           That is exactly what `php -S` does without PHP_CLI_SERVER_WORKERS. */
         $c = curl_init("$base/api/?fn=ping");
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 6,
                                CURLOPT_SSL_VERIFYPEER => false]);
-        $odpoved = curl_exec($c);
-        $chyba_curl = curl_error($c);
+        $answer = curl_exec($c);
+        $curl_error = curl_error($c);
         curl_close($c);
-        $api_dosazitelne = $odpoved !== false && str_contains((string)$odpoved, 'pong');
+        $api_reachable = $answer !== false && strpos((string)$answer, 'pong') !== false;
 
-        /* ---- co je vidět z internetu ------------------------------- */
-        foreach (['api/config.inc' => 'konfigurace s heslem k databázi',
-                  'api/inc/boot.inc' => 'kód backendu',
-                  'sql/01-schema.sql' => 'schéma databáze',
-                  'cronjobs/cleaner.php' => 'skript pro cron'] as $rel => $co) {
-            $kod = zkus_stahnout($rel);
-            if ($kod !== null && $kod === 200) $vystaveno[] = [$rel, $co];
+        /* ---- what is visible from the internet ---------------------- */
+        foreach (['api/config.inc' => 'configuration with the database password',
+                  'api/inc/boot.inc' => 'backend code',
+                  'sql/01-schema.sql' => 'database schema',
+                  'cronjobs/cleaner.php' => 'cron script'] as $rel => $what) {
+            $code = try_download($rel);
+            if ($code !== null && $code === 200) $exposed[] = [$rel, $what];
         }
 
-        /* ---- a teď sám sebe --------------------------------------- */
-        @unlink(POVOLENI);
+        /* ---- and now itself ----------------------------------------- */
+        @unlink(ALLOWED);
         @unlink(__FILE__);
-        $kod = zkus_stahnout(basename(__FILE__));
-        $smazan = ($kod !== null && $kod >= 400) || !is_file(__FILE__);
+        $code = try_download(basename(__FILE__));
+        $deleted = ($code !== null && $code >= 400) || !is_file(__FILE__);
 
-        $hotovo = true;
+        $done = true;
     } catch (Throwable $e) {
-        $chyba = $e->getMessage();
+        $error = $e->getMessage();
     }
 }
 ?><!DOCTYPE html>
-<html lang="cs"><head><meta charset="utf-8">
+<html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Knihovna — instalace</title>
+<title>Library — installation</title>
 <style>
 body{font:15px/1.6 system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem;color:#1f2328}
 h1{font-size:1.5rem}h2{font-size:1.1rem;margin-top:1.8rem}
@@ -278,112 +285,114 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:4px 8px;
 code{background:#eef1f3;padding:.1em .35em;border-radius:3px}
 .ok::before{content:"✓ ";color:#1a7f4b}.no::before{content:"✗ ";color:#b3261e}
 </style></head><body>
-<h1>Knihovna — instalace</h1>
+<h1>Library — installation</h1>
 
-<?php if ($blok !== null): ?>
-  <div class="box bad"><b>Nejde pokračovat.</b><br><?= $blok ?></div>
+<?php if ($block !== null): ?>
+  <div class="box bad"><b>Cannot continue.</b><br><?= $block ?></div>
 
-<?php elseif ($hotovo): ?>
-  <div class="box good"><b>Hotovo.</b> Aplikace je na
-     <a href="app/">app/</a>. Přihlaš se jako <code><?= esc($admin) ?></code>.<br>
-     <small>Ukázková data: <?= (int)($souhrn['operaci'] ?? 0) ?> operací,
-     <?= (int)($souhrn['otevrenych'] ?? 0) ?> otevřených výpůjček
-     (<?= (int)($souhrn['po_terminu'] ?? 0) ?> po termínu),
-     <?= (int)($souhrn['ctenaru'] ?? 0) ?> čtenářů,
-     <?= (int)($souhrn['dny'] ?? 0) ?> dní historie.</small></div>
+<?php elseif ($done): ?>
+  <div class="box good"><b>Done.</b> The app is at
+     <a href="app/">app/</a>. Log in as <code><?= esc($admin) ?></code>.<br>
+     <small>Sample data: <?= (int)($summary['operations'] ?? 0) ?> operations,
+     <?= (int)($summary['open'] ?? 0) ?> open rentals
+     (<?= (int)($summary['overdue'] ?? 0) ?> overdue),
+     <?= (int)($summary['readers'] ?? 0) ?> readers,
+     <?= (int)($summary['days'] ?? 0) ?> days of history.</small></div>
 
-  <div class="box <?= $smazan ? 'good' : 'bad' ?>">
-    <?= $smazan ? '<b>Instalák se smazal.</b> Ověřeno stažením přes HTTP.'
-                : '<b>Instalák se NEPODAŘILO smazat!</b> Smaž <code>install.php</code> ručně, '
-                  . 'hned. Dokud tam leží, může ho spustit kdokoli.' ?>
+  <div class="box <?= $deleted ? 'good' : 'bad' ?>">
+    <?= $deleted ? '<b>The installer deleted itself.</b> Verified by downloading over HTTP.'
+                 : '<b>The installer could NOT be deleted!</b> Delete <code>install.php</code> by hand, '
+                   . 'now. As long as it is there, anyone can run it.' ?>
   </div>
 
-  <?php if (!$api_dosazitelne): ?>
+  <?php if (!$api_reachable): ?>
     <div class="box bad">
-      <b>BFF se nedovolá na backendové API — aplikace takhle nepojede.</b><br>
-      Zkusil jsem <code><?= esc("$base/api/?fn=ping") ?></code> a nedostal odpověď
-      <?= $chyba_curl !== '' ? '(<code>' . esc($chyba_curl) . '</code>)' : '' ?>.
+      <b>The BFF cannot reach the backend API — the app will not run like this.</b><br>
+      I tried <code><?= esc("$base/api/?fn=ping") ?></code> and got no answer
+      <?= $curl_error !== '' ? '(<code>' . esc($curl_error) . '</code>)' : '' ?>.
       <br><br>
-      <b>Nejčastější příčina:</b> webserver obsluhuje jeden požadavek po druhém.
-      Vývojový server <code>php -S</code> to dělá — a protože tu všechny tři
-      vrstvy leží pod jednou adresou, BFF se dovolává serveru, který je
-      zaneprázdněný jím samým. Spusť ho s víc workery:
+      <b>The most common cause:</b> the web server handles one request after another.
+      The development server <code>php -S</code> does that — and since all three
+      layers lie under one address here, the BFF calls a server that is busy
+      with itself. Run it with more workers:
       <br><code>PHP_CLI_SERVER_WORKERS=4 php -S localhost:8000</code>
       <br><br>
-      Na Apache ani nginxu s PHP-FPM tenhle problém není. Další možnost je,
-      že hosting zakazuje odchozí HTTP nebo nepustí spojení na vlastní jméno;
-      pak zkus do <code>bff/config.inc</code> dát <code>API_URL</code>
-      na <code>127.0.0.1</code>.
+      Apache or nginx with PHP-FPM do not have this problem. Another possibility
+      is that the hosting forbids outgoing HTTP or does not allow connections to
+      its own name; then try setting <code>API_URL</code> in <code>bff/config.inc</code>
+      to <code>127.0.0.1</code>.
     </div>
   <?php endif; ?>
 
-  <?php if ($vystaveno): ?>
-    <div class="box bad"><b>Tohle je vidět z internetu:</b>
-      <ul><?php foreach ($vystaveno as [$rel, $co]): ?>
-        <li><code><?= esc($rel) ?></code> — <?= esc($co) ?> (vrátilo <b>200</b>)</li>
+  <?php if ($exposed): ?>
+    <div class="box bad"><b>This is visible from the internet:</b>
+      <ul><?php foreach ($exposed as [$rel, $what]): ?>
+        <li><code><?= esc($rel) ?></code> — <?= esc($what) ?> (returned <b>200</b>)</li>
       <?php endforeach; ?></ul>
-      Zakaž to na webserveru — direktivy jsou v kapitole 09 dokumentace
-      frameworku, pro Apache i nginx. Zvlášť ta konfigurace s heslem.
+      Forbid it on the web server — the directives are in chapter 09 of the
+      framework documentation, for Apache and nginx. Especially the configuration
+      with the password.
     </div>
   <?php endif; ?>
 
   <div class="box warn">
-    <b>Tahle instalace není na provoz.</b> Všechny tři vrstvy leží pod jednou
-    doménou, takže backendové API je dosažitelné z internetu a oddělení vrstev
-    nechrání nic. Aplikace to hlásí červeným odznakem v horním rámu.
-    Na produkci použij <code>install.sh</code>, který vrstvy rozkopíruje
-    do vlastních domén.<br><br>
-    Push přes SSE a nchan tahle instalace neřeší vůbec — kolečko „pracuji"
-    funguje, procenta u statistiky ne.
+    <b>This installation is not for production.</b> All three layers lie under
+    one domain, so the backend API is reachable from the internet and the layer
+    separation protects nothing. The app shows this with a red badge in the top
+    bar. In production use <code>install.sh</code>, which copies the layers onto
+    their own domains.<br><br>
+    This installation does not handle push via SSE and nchan at all — the "working"
+    spinner works, the percentages in the statistics do not.
   </div>
 
 <?php else: ?>
   <div class="box warn">
-    <b>Tohle je instalace na vyzkoušení, ne na provoz.</b><br>
-    Zprovozní příklad tam, kde leží: tři vrstvy pod jednou doménou.
-    Backendové API tím zůstane dosažitelné z internetu. Neřeší SSE ani
-    nchan. Pro cokoli skutečného je tu <code>install.sh</code>.
+    <b>This is an installation for trying it out, not for production.</b><br>
+    It runs the example where it lies: three layers under one domain.
+    The backend API therefore stays reachable from the internet. It does not
+    handle SSE or nchan. For anything real there is <code>install.sh</code>.
   </div>
 
-  <h2>Prostředí</h2>
-  <table><?php foreach ($kontroly as [$co, $ok, $pozn]): ?>
-    <tr><td class="<?= $ok ? 'ok' : 'no' ?>"><?= esc($co) ?></td><td><small><?= esc($pozn) ?></small></td></tr>
+  <h2>Environment</h2>
+  <table><?php foreach ($checks as [$what, $ok, $note]): ?>
+    <tr><td class="<?= $ok ? 'ok' : 'no' ?>"><?= esc($what) ?></td><td><small><?= esc($note) ?></small></td></tr>
   <?php endforeach; ?></table>
 
-  <?php if (!$povinne_ok): ?>
-    <div class="box bad">Něco povinného chybí — doplň to a obnov stránku.</div>
+  <?php if (!$required_ok): ?>
+    <div class="box bad">Something required is missing — add it and reload the page.</div>
   <?php else: ?>
-    <?php if ($chyba !== null): ?><div class="box bad"><b>Nepovedlo se:</b> <?= esc($chyba) ?></div><?php endif; ?>
+    <?php if ($error !== null): ?><div class="box bad"><b>Failed:</b> <?= esc($error) ?></div><?php endif; ?>
     <form method="post">
-      <h2>Databáze</h2>
-      <p><small>Tyhle údaje potřebují právo zakládat databázi a tabulky.
-         <b>Nikam se nezapíšou</b> — do konfigurace se nedostanou.</small></p>
+      <h2>Database</h2>
+      <p><small>These credentials need the right to create a database and tables.
+         <b>They are written nowhere</b> — they do not get into the configuration.</small></p>
       <label>Server <input name="db_host" value="localhost"></label>
-      <label>Jméno databáze <input name="db_name" value="knihovna" pattern="[A-Za-z0-9_]+"></label>
-      <label>Uživatel <input name="prov_user" value="root"></label>
-      <label>Heslo <input type="password" name="prov_pass"></label>
-      <p><small>Pozn.: webový instalák zapíše do konfigurace <b>tyhle</b> údaje,
-         protože na hostingu jiný účet vytvořit neumí. <code>install.sh</code>
-         vyrobí runtime účet, který smí jen čtení a zápis dat.</small></p>
+      <label>Database name <input name="db_name" value="library" pattern="[A-Za-z0-9_]+"></label>
+      <label>User <input name="prov_user" value="root"></label>
+      <label>Password <input type="password" name="prov_pass"></label>
+      <p><small>Note: the web installer writes <b>these</b> credentials into the
+         configuration, because on hosting it cannot create another account.
+         <code>install.sh</code> creates a runtime account that may only read and
+         write data.</small></p>
 
       <h2>Redis</h2>
-      <label>Host <input name="redis_host" placeholder="prázdné = sezení do MySQL"
-        <?= extension_loaded('redis') ? '' : 'disabled placeholder="rozšíření redis tu není"' ?>></label>
+      <label>Host <input name="redis_host" placeholder="empty = sessions in MySQL"
+        <?= extension_loaded('redis') ? '' : 'disabled placeholder="the redis extension is not here"' ?>></label>
 
-      <h2>Správce</h2>
-      <label>Přihlašovací jméno <input name="admin_login" value="admin"></label>
-      <label>Heslo <input type="password" name="admin_pass" minlength="8"></label>
+      <h2>Administrator</h2>
+      <label>Login name <input name="admin_login" value="admin"></label>
+      <label>Password <input type="password" name="admin_pass" minlength="8"></label>
 
-      <h2>Ukázková data</h2>
-      <label>Profil <select name="profil">
-        <option value="mala">malá knihovna — 2 roky, ~9 tisíc operací, ~10 MB</option>
-        <option value="mestska" selected>městská — 10 let, ~280 tisíc operací, ~50 MB</option>
+      <h2>Sample data</h2>
+      <label>Profile <select name="profile">
+        <option value="small">small library — 2 years, ~9 thousand operations, ~10 MB</option>
+        <option value="city" selected>city library — 10 years, ~280 thousand operations, ~50 MB</option>
       </select></label>
-      <label><input type="checkbox" name="demo_hesla" checked> nastavit heslo
-        <code>demo</code> kontům <code>hlavata</code> (obsluha) a
-        <code>novakova</code> (čtenář), ať je vidět rozdíl v oprávněních</label>
+      <label><input type="checkbox" name="demo_passwords" checked> set the password
+        <code>demo</code> for the accounts <code>hlavata</code> (staff) and
+        <code>novakova</code> (reader), to show the difference in permissions</label>
 
-      <p><button type="submit">Instalovat</button></p>
+      <p><button type="submit">Install</button></p>
     </form>
   <?php endif; ?>
 <?php endif; ?>

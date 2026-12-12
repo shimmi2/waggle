@@ -1,27 +1,28 @@
 -- =====================================================================
---  Číselníky: oprávnění a žánry
+--  Lists: permissions and genres
 --
---  Oprávnění jsou ŘÁDKY. Nová funkce v aplikaci = jeden INSERT, nikdy
---  ALTER TABLE. Číselník zároveň vykresluje zaškrtávátka ve správě
---  uživatelů a validuje, co se smí uložit do users.us_acl.
+--  Permissions are ROWS. A new feature in the app = one INSERT, never
+--  ALTER TABLE. The list also draws the checkboxes in user management
+--  and validates what may be stored in users.us_acl.
 -- =====================================================================
 
 SET NAMES utf8mb4;
 
 INSERT INTO acls (ac_key, ac_name, ac_description, ac_sort) VALUES
- ('rent_books',      'Půjčovat a vracet',  'Smí zapsat výpůjčku i vrácení. Bez toho jsou tlačítka jen nakreslená pro čtení.', 10),
- ('see_all_rentals', 'Vidět cizí výpůjčky','Bez tohoto práva vidí uživatel jen svoje. Filtr na jeho id dělá backend, ne klient.', 20),
- ('see_statistics',  'Statistika',         'Přehledy nad celou knihovnou.', 30),
- ('manage_books',    'Správa knih',        'Zakládat, měnit a vyřazovat knihy a žánry.', 40),
- ('manage_users',    'Správa uživatelů',   'Zakládat konta a přidělovat oprávnění. Tohle je admin.', 50);
+ ('rent_books',      'Rent and return',      'May record a rental and a return. Without it the buttons are drawn read-only.', 10),
+ ('see_all_rentals', 'See others'' rentals', 'Without this right a user sees only their own. The backend filters by their id, not the client.', 20),
+ ('see_statistics',  'Statistics',           'Overviews of the whole library.', 30),
+ ('manage_books',    'Manage books',         'Create, change and retire books and genres.', 40),
+ ('manage_users',    'Manage users',         'Create accounts and assign permissions. This is the admin.', 50),
+ ('use_agent',       'Chat with the agent',  'May ask the agent. Every question costs model work.', 60);
 
 INSERT INTO genres (ge_id, ge_name, ge_description) VALUES
- (1, 'Klasická próza',   'Romány a novely, které přežily svou dobu.'),
- (2, 'Poezie',           'Verše, sbírky, básnické skladby.'),
- (3, 'Drama',            'Hry určené pro jeviště.'),
- (4, 'Dobrodružná',      'Cesty, výpravy a napětí.'),
- (5, 'Detektivka',       'Zločin a jeho rozplétání.'),
- (6, 'Fantastika',       'Vědecká fantastika a utopie.'),
- (7, 'Filosofie a esej', 'Myšlení o světě, ne vyprávění o něm.'),
- (8, 'Mýty a pohádky',   'Vyprávění starší než knihtisk.'),
- (9, 'Historie',         'Doba, která už byla.');
+ (1, 'Classic fiction',       'Novels and novellas that outlived their time.'),
+ (2, 'Poetry',                'Verse, collections, poetic works.'),
+ (3, 'Drama',                 'Plays written for the stage.'),
+ (4, 'Adventure',             'Journeys, expeditions and suspense.'),
+ (5, 'Detective',             'Crime and its unravelling.'),
+ (6, 'Speculative fiction',   'Science fiction and utopias.'),
+ (7, 'Philosophy and essays', 'Thinking about the world, not telling stories about it.'),
+ (8, 'Myths and fairy tales', 'Stories older than the printing press.'),
+ (9, 'History',               'Times that have been.');

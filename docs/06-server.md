@@ -16,10 +16,11 @@ rozejít.
 k tomu `io.inc` ještě jednou znamená dvojí deklaraci a fatální chybu
 před prvním řádkem endpointu. Hlídá to `tools/fwdeploy.sh`.
 
-Hotové stavební díly nad rámec knihovny — šablony pro rozjezd,
-komponenty, MCP server nad API — se chystají odděleně. Je to **plán, ne
-stav**; podrobně v [14 — Co je v plánu](14-plan.md). Na hranici knihovny
-to nic nemění: budou to příklady a nástroje, ne závislosti.
+AI z vydání 2.0 (agent, MCP server, chat) leží vedle knihovny ve
+volitelných souborech, [15 — AI v aplikaci](15-ai-prehled.md). Hotové
+stavební díly — šablony pro rozjezd, komponenty — se chystají odděleně,
+[14 — Co je v plánu](14-plan.md). Na hranici knihovny to nic nemění: jsou
+to příklady a nástroje, ne závislosti.
 
 ## Start
 
@@ -161,7 +162,7 @@ klikl. Server bez seznamu `fw_route` prostě nečte a chová se jako dřív.
 
 Obrazovka otevřená takhle přichází **místo `index`**, tedy na prázdnou
 stránku: musí nakreslit i menu, lištu a přihlásit push, ne jen `#main`.
-Knihovna to řeší příznakem, který `jen_main()` přepne na celý rámec.
+Knihovna to řeší příznakem, který `main_only()` přepne na celý rámec.
 
 ## Stream
 
@@ -190,7 +191,7 @@ sekund je lepší push.
 ```php
 fw_busy('#seznam', 'Kompletuji data…');        // kolečko
 fw_busy('#seznam', 'Zpracovávám…', 40);        // pruh na 40 %
-fw_busy_done('#seznam', 'Hotovo');             // zeleně a za 0,7 s pryč
+fw_busy_done('#seznam');                       // "Done" zeleně a za 0,7 s pryč
 fw_busy_off('#seznam');                        // okamžitě pryč
 ```
 
@@ -252,6 +253,35 @@ hodnoty tím, že si je nadefinuje **před** načtením `fw.inc`:
 | `FW_DEBUG` | `false` | chybová hláška prozradí cesty |
 | `FW_STREAM_PAD` | `8192` | výplň pro `fw_stream_start()` |
 
+## Jazyk
+
+Hlášky pro uživatele jsou v kódu anglicky a samy jsou klíčem překladu.
+`fw_t()` v `io.inc` je přeloží podle `$GLOBALS['FW_TEXTS'][jazyk]`. Všechny
+jazyky jsou v jednom souboru `fw-texts.inc`, načteném **za** `fw.inc`:
+
+```php
+require __DIR__ . '/fw.inc';
+require __DIR__ . '/fw-texts.inc';  // bez něj anglicky
+fw_boot();                          // jazyk vezme z parametru fw_lang
+
+fw_busy_done('#seznam');            // "Done" / "Hotovo"
+throw_http_error(400, fw_t('Message is too long'));
+fw_t('Done, steps: {n}.', ['n' => 3]);
+$GLOBALS['FW_TEXTS']['cs']['Book saved.'] = 'Kniha uložena.';   // texty projektu
+```
+
+Jazyk vybírá `fw_lang()`. `fw_boot()` ho nastaví z parametru `fw_lang`,
+který posílá klient ([05](05-klient.md#jazyk)); `cs-CZ` se zkrátí na `cs`
+a cokoli jiného než písmena se zahodí. Projekt ho smí po `fw_boot()`
+přepsat, třeba z profilu uživatele: `fw_lang($me['us_lang'])`. To se hodí
+i kvůli agentovi — MCP server volá BFF bez `fw_lang`, takže obrazovky od
+agenta jinak mluví výchozím jazykem.
+
+Položky projektu vyhrávají nad knihovnou, ať jsou nastavené před
+`fw-texts.inc`, nebo po něm. Chybějící překlad zůstane anglicky. Texty
+pro model (popisy nástrojů, chyby validace v MCP) se nepřekládají —
+model čte anglicky nejlíp.
+
 ## Přehled API
 
 | | |
@@ -259,6 +289,7 @@ hodnoty tím, že si je nadefinuje **před** načtením `fw.inc`:
 | `fw_boot()` | inicializace, první řádek endpointu |
 | `in_str()`, `in_int()`, `in_float()`, `in_rows()`, `in_header()`, `is_word()` | vstupy — **`io.inc`** |
 | `esc()`, `json_text()` | výstup — **`io.inc`** |
+| `fw_t()`, `fw_lang()` | překlad hlášek pro uživatele, viz [Jazyk](#jazyk) — **`io.inc`** |
 | `req()`, `req_int()`, `req_float()`, `req_rows()`, `req_header()` | **zastaralé** aliasy z 1.4.0 a starších |
 | `send_answer()`, `flush_answer()`, `finish_answer()` | odpověď |
 | `throw_http_error()` | chyba |
@@ -266,4 +297,9 @@ hodnoty tím, že si je nadefinuje **před** načtením `fw.inc`:
 | `fw_stream_start()` | zahájení streamu |
 | `fw_busy()`, `fw_busy_done()`, `fw_busy_off()` | překryv „pracuji" |
 | `fw_publish()` | publikace do push kanálu |
+| `fw_publish()` od agenta | při `__agentic=1` nic nepošle, pokud poslední parametr není `true` ([15](15-ai-prehled.md)) |
+| `fw_publish_agent()` | zpráva agenta, vždy podepsaná ([16](16-agent-protokol.md)) |
+| `fw_ai_info($info, $win)` | příkaz `ai_info`: co má uživatel před sebou ([18](18-chat.md)) |
+| `in_agentic()`, `in_check_only()` | příznaky od agenta — **`io.inc`** |
+| `in_has()`, `in_ids()` | přišel parametr? seznam id „12,5,907" ([15](15-ai-prehled.md)) — **`io.inc`** |
 | `fw_route()` | hluboký odkaz jen na vyjmenované obrazovky |

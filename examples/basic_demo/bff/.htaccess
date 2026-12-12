@@ -1,4 +1,4 @@
-# .inc nesmí být nikdy servírován přímo, jen includován.
+# .inc must never be served directly, only included.
 <FilesMatch "\.inc$">
     Require all denied
 </FilesMatch>

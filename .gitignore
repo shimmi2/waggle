@@ -1,24 +1,26 @@
-# Běhový stav dem — obsahuje živé tokeny přihlášených, do gitu nepatří.
-# Cesta je ukotvená ke korenu repozitáře, takže se musí přepsat, kdykoli se
-# demo přestěhuje.
+# Runtime state of the demos — contains live tokens of logged-in users, not for git.
+# The path is anchored to the repository root, so it must be rewritten
+# whenever the demo moves.
 examples/basic_demo/bff/data/*.json
 
-# Nastavení KONKRÉTNÍ instalace příkladu — hesla k databázi v čitelné
-# podobě. Do gitu patří jen config.example.*, ze kterých je instalák dělá.
+# Settings of a SPECIFIC installation of the example — database passwords
+# in plain text. Only config.example.* belong in git; the installer makes
+# the real ones from them.
 examples/library/api/config.inc
 examples/library/bff/config.inc
 examples/library/app/config.js
 
-# Povolení webového instaláku — vytváří ho ručně správce serveru,
-# instalák ho po sobě smaže. V repozitáři nemá co dělat.
+# Permission for the web installer — the server admin creates it by hand,
+# the installer deletes it afterwards. It has no place in the repository.
 examples/library/INSTALL_ALLOWED
 
-# Prohlížitelná dokumentace se generuje: php doc/build.php
+# The browsable documentation is generated: php doc/build.php
 doc/index.html
+doc/cs.html
 
-# Lokální seznam projektů, do kterých se framework rozváží.
+# Local list of projects the framework is shipped to.
 tools/targets.local
 
-# Zálohy editorů a naše vlastní
+# Editor backups and our own
 *.bak
 *~

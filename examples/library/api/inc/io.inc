@@ -1,65 +1,66 @@
 <?php
 /* =====================================================================
- *  io.inc — hygiena vstupu a výstupu. Knihovna, needituj v projektu.
+ *  io.inc — input and output hygiene. Library, do not edit in a project.
  *  https://github.com/shimmi2/waggle
  *
  *  Copyright 2026 Tomáš Šimek
  *  SPDX-License-Identifier: Apache-2.0
- *  Plné znění licence: soubor LICENSE, nebo
+ *  Full licence text: the LICENSE file, or
  *  http://www.apache.org/licenses/LICENSE-2.0
  *
- *  Tenhle soubor o Waggle neví nic a vědět nemá. Čte se z $_REQUEST,
- *  escapuje se do HTML, kóduje se JSON — věci, které potřebuje každá
- *  PHP vrstva, která mluví přes HTTP, ať protokol nahoře vypadá jakkoli.
+ *  This file knows nothing about Waggle and is not supposed to. Reading
+ *  from $_REQUEST, escaping into HTML, encoding JSON — things every PHP
+ *  layer talking HTTP needs, whatever protocol sits on top.
  *
- *  Proto je oddělený od fw.inc: třívrstvá aplikace má backendové API,
- *  které protokol mezi BFF a prohlížečem načítat nemá, ale tutéž hygienu
- *  vstupů potřebuje úplně stejně. Dvě kopie téhož by se dřív nebo
- *  později rozešly — a vstupy jsou to poslední, co se smí rozejít.
+ *  That is why it is separate from fw.inc: a three-tier app has a backend
+ *  API that should not load the BFF-browser protocol, but needs exactly
+ *  the same input hygiene. Two copies of the same thing would drift
+ *  apart sooner or later — and inputs are the last thing allowed to drift.
  *
- *  fw.inc si tenhle soubor načítá sám. Vrstva bez Waggle si ho načte
- *  přímo. NIKDY obojí v jednom procesu: PHP spadne na dvojí deklaraci
- *  ještě před prvním řádkem endpointu, takže nevrací 500 jedna stránka,
- *  ale všechno. Hlídá to tools/fwdeploy.sh.
+ *  fw.inc loads this file itself. A layer without Waggle loads it
+ *  directly. NEVER both in one process: PHP dies on a double declaration
+ *  before the first line of the endpoint, so not one page returns 500,
+ *  everything does. tools/fwdeploy.sh guards it.
  *
  *  ---------------------------------------------------------------------
- *  VSTUP — jediné tři garance. Nic víc, nic míň.
+ *  INPUT — exactly three guarantees. Nothing more, nothing less.
  *
- *    skalární string, omezená délka, bez NUL bajtu.
+ *    a scalar string, bounded length, no NUL byte.
  *
- *  Žádné escapování. „Bezpečné" není vlastnost hodnoty, ale dvojice
- *  hodnota + cíl: co je bezpečné do HTML, není bezpečné do SQL ani do
- *  shellu. Kdyby se escapovalo tady, uloží se do databáze O&#039;Brien
- *  a nikdo už nikdy nezjistí, jak se ten člověk jmenuje.
+ *  No escaping. "Safe" is not a property of a value but of the pair
+ *  value + target: what is safe for HTML is not safe for SQL or the
+ *  shell. If we escaped here, O&#039;Brien would end up in the database
+ *  and nobody would ever find out what the person is called.
  * ------------------------------------------------------------------- */
 
-defined('FW_RELEASE')    || define('FW_RELEASE', '1.10.2');
+defined('FW_RELEASE')    || define('FW_RELEASE', '2.0.0');
 
-/* Tvrdý strop délky jednoho pole. Volající si smí říct o méně, o víc ne —
-   jinak by jedno zapomenuté $max znamenalo, že si někdo pošle megabajty. */
+/* Hard length cap for one field. The caller may ask for less, not more —
+   otherwise one forgotten $max would let someone send megabytes. */
 defined('FW_MAXLEN')     || define('FW_MAXLEN', 65536);
 
-/* Vstupy se berou z GET i POST. Vědomé ustoupení kvůli kompatibilitě se
-   staršími projekty, kde část endpointů vede na odkaz. Na bezpečnost to
-   vliv nemá — ošetřuje se to stejně. */
+/* Inputs are taken from both GET and POST. A deliberate concession for
+   compatibility with older projects where some endpoints are links. It
+   has no effect on security — it is sanitised the same way. */
 function in_str(string $name, int $max = 4096): string {
     if ($max > FW_MAXLEN) $max = FW_MAXLEN;
     $v = $_REQUEST[$name] ?? '';
-    if (!is_string($v))              return '';   // ?x[]=1 nesmí shodit endpoint
+    if (!is_string($v))              return '';   // ?x[]=1 must not crash the endpoint
     if (isset($v[$max]))             $v = utf8_rez($v, $max);
     if (strpos($v, "\0") !== false)  $v = str_replace("\0", '', $v);
     return $v;
 }
 
-/* Ořez na BAJTY, ale nikdy doprostřed znaku.
+/* Cut to BYTES, but never in the middle of a character.
  *
- *  Prosté substr() umí strop trefit mezi dva bajty jednoho „ž" a nechat
- *  za sebou půlku. Výsledek pak není platné UTF-8, json_encode() vrátí
- *  false — a protože to nikdo nekontroloval, odešla klientovi prázdná
- *  odpověď s HTTP 200. Ani chyba, ani data; ladí se to hodinu.
+ *  Plain substr() can hit the cap between the two bytes of one "ž" and
+ *  leave half of it. The result is no longer valid UTF-8, json_encode()
+ *  returns false — and since nobody checked, the client got an empty
+ *  response with HTTP 200. Neither error nor data; an hour of debugging.
  *
- *  Bez mbstring, protože to je volitelné rozšíření: odřízne se nedokončená
- *  úvodní sekvence na konci. Úvodní bajt sám nikdy platný znak není. */
+ *  Without mbstring, because it is an optional extension: an unfinished
+ *  leading sequence at the end is cut off. A lead byte alone is never a
+ *  valid character. */
 function utf8_rez(string $v, int $max): string {
     $v = substr($v, 0, $max);
     return (string)preg_replace(
@@ -67,35 +68,71 @@ function utf8_rez(string $v, int $max): string {
 }
 
 function in_int(string $name): int     { return intval(in_str($name, 32));   }
-/* '1e999' je pro floatval() INF a INF ani NAN json_encode() neumí — celá
-   odpověď by pak odešla prázdná. Nekonečno z formuláře nikdo nemyslí
-   vážně, takže se bere jako nevyplněné. */
+/* '1e999' is INF for floatval(), and json_encode() can handle neither INF
+   nor NAN — the whole response would go out empty. Nobody means infinity
+   seriously in a form, so it is treated as not filled in. */
 function in_float(string $name): float {
     $f = floatval(in_str($name, 64));
     return is_finite($f) ? $f : 0.0;
 }
 
-/* "slovo" — bezpečné pro názvy funkcí a části cest. Čistý strspn, 41 ns.
-   Pozor na jméno: is_* NIC NEČTE, jen odpoví ano/ne nad hodnotou, kterou
-   už držíš. Proto se nejmenuje in_word() — to by vypadalo jako getter a
-   is_word('op') by se dalo splést s „přečti parametr op". */
+/* Two flags sent by the agent (docs/20). They live here, not in fw.inc,
+   because the data API needs them too.
+
+   in_check_only()  dry run: write nothing, only say whether it would pass
+   in_agentic()     a machine is calling, not a human: must not extend the session
+
+   Both only TAKE AWAY. Anyone can send them, so they must not allow anything. */
+function in_check_only(): bool { return !in_array(in_str('__check_only', 8), ['', '0'], true); }
+function in_agentic(): bool    { return !in_array(in_str('__agentic', 8),    ['', '0'], true); }
+
+/* Was the parameter sent at all? An update can tell "leave it" from
+   "erase it": a form sends all fields, the agent only what it wants to
+   change. */
+function in_has(string $name): bool { return is_string($_REQUEST[$name] ?? null); }
+
+/* A list of ids: "12,5,907". Returns
+     null   not sent — the filter is not applied
+     []     sent but empty or invalid — the caller MUST reject with 400
+   If an empty list meant "no filter", the agent would show the whole
+   table instead of "I found nothing". One bad item fails the whole list,
+   so nobody shows a different selection than the one sent. */
+function in_ids(string $name, int $max = 500): ?array {
+    if (!in_has($name)) return null;
+    $out = [];
+    foreach (explode(',', in_str($name, FW_MAXLEN)) as $v) {
+        $v = trim($v);
+        if (!ctype_digit($v) || strlen($v) > 18 || (int)$v < 1) return [];
+        $out[(int)$v] = (int)$v;
+        if (count($out) > $max) return [];
+    }
+    return array_values($out);
+}
+
+/* "word" — safe for function names and path parts. Pure strspn, 41 ns.
+   Mind the name: is_* READS NOTHING, it only answers yes/no about a
+   value you already hold. That is why it is not called in_word() — that
+   would look like a getter, and is_word('op') could be mistaken for
+   "read the op parameter". */
 function is_word(string $s): bool {
     static $OK = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-';
     return $s !== '' && strspn($s, $OK) === strlen($s);
 }
 
-/* Tabulkový formulář posílá fd[i][sloupec]. Skalární getter takové pole
-   schválně nepustí, takže je na ně tenhle — a platí pro něj TYTÉŽ tři
-   garance: string omezené délky bez NUL, nic víc.
+/* A tabular form sends fd[i][column]. The scalar getter deliberately
+   does not accept such an array, so this one is for it — and the SAME
+   three guarantees apply: a bounded string without NUL, nothing more.
 
-   Propustí jen dvojúrovňové pole skalárů. Hlubší zanoření, objekty ani
-   skaláry na první úrovni neprojdou; nepadá se na nich, jen se
-   přeskočí. Stropy jsou dva, na počet řádků i na délku hodnoty —
-   bez nich by jediný požadavek mohl vyrobit statisíce prvků.
+   It accepts only a two-level array of scalars. Deeper nesting, objects
+   or scalars at the first level do not pass; they do not crash, they
+   are skipped. There are two caps, on the number of rows and on the
+   value length — without them a single request could create hundreds of
+   thousands of elements.
 
-   Klíče řádků i sloupců zůstávají tak, jak přišly, a jsou to vstup
-   od klienta jako každý jiný: do SQL ani do HTML nepatří bez ošetření.
-   Knihovna je nepřepisuje, protože jen volající ví, co znamenají. */
+   Row and column keys stay as they came, and they are client input like
+   any other: they do not go into SQL or HTML without treatment. The
+   library does not rewrite them, because only the caller knows what
+   they mean. */
 function in_rows(string $name, int $maxRows = 500, int $maxLen = 4096): array {
     $v = $_REQUEST[$name] ?? null;
     if (!is_array($v)) return [];
@@ -116,10 +153,10 @@ function in_rows(string $name, int $maxRows = 500, int $maxLen = 4096): array {
     return $out;
 }
 
-/* Hlavička požadavku se stejnou hygienou jako $_REQUEST. Token sezení
-   jde VŽDY hlavičkou, nikdy v URL — v URL by skončil v access logu,
-   v Referer při odchodu na cizí web, v historii prohlížeče a v cache
-   proxy. */
+/* A request header with the same hygiene as $_REQUEST. The session token
+   ALWAYS travels in a header, never in the URL — in the URL it would end
+   up in the access log, in the Referer when leaving for a foreign site,
+   in browser history and in proxy caches. */
 function in_header(string $name, int $max = 1024): string {
     $v = $_SERVER['HTTP_' . strtr(strtoupper($name), '-', '_')] ?? '';
     if (!is_string($v))              return '';
@@ -129,13 +166,14 @@ function in_header(string $name, int $max = 1024): string {
 }
 
 /* ---------------------------------------------------------------------
- *  Původní jména z vydání 1.4.0 a starších. Zůstávají a v protokolu v1
- *  se neodeberou — visí na nich stovky volání v existujících projektech
- *  a přejmenovat je hromadně v živém kódu je riziko bez užitku.
+ *  Original names from release 1.4.0 and older. They stay and will not
+ *  be removed in protocol v1 — hundreds of calls in existing projects
+ *  depend on them, and renaming them in bulk in live code is risk
+ *  without benefit.
  *
- *  Jsou schválně tady a ne schované ve fw.inc: kdo otevře tenhle soubor,
- *  má na jednom místě vidět obě jména i to, které z nich je dnešní.
- *  V novém kódu piš in_*.
+ *  They are deliberately here and not hidden in fw.inc: whoever opens
+ *  this file should see both names in one place, and which one is
+ *  current. In new code write in_*.
  * ------------------------------------------------------------------- */
 function req(string $name, int $max = 4096): string { return in_str($name, $max); }
 function req_int(string $name): int                 { return in_int($name); }
@@ -146,36 +184,57 @@ function req_rows(string $name, int $maxRows = 500, int $maxLen = 4096): array {
 function req_header(string $name, int $max = 1024): string { return in_header($name, $max); }
 
 /* ---------------------------------------------------------------------
- *  VÝSTUP — druhá polovina té dvojice. Escapuje se až tady, protože
- *  teprve tady je znám CÍL.
+ *  OUTPUT — the other half of the pair. Escaping happens only here,
+ *  because only here is the TARGET known.
  * ------------------------------------------------------------------- */
 
-/* Do HTML nejde nic bez tohohle. ENT_QUOTES kvůli hodnotám v atributech,
-   ENT_SUBSTITUTE proto, aby neplatné UTF-8 nevrátilo prázdný string —
-   tiché zmizení textu se ladí hůř než otazník. */
+/* Translation of user-facing texts. The text in the code is English and
+   is itself the key; the other languages are in fw-texts.inc, all in one
+   array by language:
+       $GLOBALS['FW_TEXTS']['cs']['Done.'] = 'Hotovo.';
+   fw_lang() chooses the language for this request (fw_boot() takes it from
+   the fw_lang parameter the client sends). A missing translation returns
+   the English text. {name} is replaced from $v. */
+function fw_lang(?string $lang = null): string {
+    if ($lang !== null) {
+        $l = strtolower(strtok($lang . '-', '-_'));        // "cs-CZ" -> "cs"
+        $GLOBALS['FW_LANG'] = (strlen($l) <= 8 && ctype_alpha($l)) ? $l : '';
+    }
+    return $GLOBALS['FW_LANG'] ?? '';
+}
+function fw_t(string $s, array $v = []): string {
+    $t = $GLOBALS['FW_TEXTS'][fw_lang()][$s] ?? $s;
+    foreach ($v as $k => $x) $t = str_replace('{' . $k . '}', (string)$x, $t);
+    return $t;
+}
+
+/* Nothing goes into HTML without this. ENT_QUOTES for values in
+   attributes, ENT_SUBSTITUTE so that invalid UTF-8 does not return an
+   empty string — text silently disappearing is harder to debug than a
+   question mark. */
 function esc(?string $s): string {
     return htmlspecialchars((string)$s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-/* Jedno místo, kde se rozhoduje, jak vypadá JSON na drátě. Příznaky se
-   nesmějí rozejít mezi vrstvami: UNESCAPED_UNICODE kvůli diakritice
-   (jinak je odpověď třikrát delší a v logu nečitelná), UNESCAPED_SLASHES
-   kvůli URL. */
+/* The one place that decides what JSON looks like on the wire. The flags
+   must not drift between layers: UNESCAPED_UNICODE for diacritics
+   (otherwise the response is three times longer and unreadable in logs),
+   UNESCAPED_SLASHES for URLs. */
 function json_text(array $data): string {
     $t = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     if ($t !== false) return $t;
-    /* Neplatné UTF-8 nemusí přijít jen ze vstupu — umí ho podat i databáze
-       v latin1 nebo cizí API. Prázdná odpověď je ta nejhorší možná reakce,
-       takže se to zkusí znovu s náhradou za U+FFFD. */
+    /* Invalid UTF-8 does not only come from input — a latin1 database or a
+       foreign API can serve it too. An empty response is the worst possible
+       reaction, so it is retried with U+FFFD as replacement. */
     $t = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
                           | JSON_INVALID_UTF8_SUBSTITUTE);
-    if ($t !== false) { error_log('[fw] json_text: neplatné UTF-8 nahrazeno'); return $t; }
-    /* Poslední pokus: co nejde zakódovat (INF, NAN, rekurze), nahradí
-       json_encode nulou a zbytek odejde. Neúplná odpověď se ladí líp
-       než prázdná. */
-    $chyba = json_last_error_msg();
+    if ($t !== false) { error_log('[fw] json_text: invalid UTF-8 replaced'); return $t; }
+    /* Last attempt: whatever cannot be encoded (INF, NAN, recursion),
+       json_encode replaces with zero and the rest goes out. An incomplete
+       response is easier to debug than an empty one. */
+    $err = json_last_error_msg();
     $t = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
                           | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
-    error_log('[fw] json_text: ' . $chyba . ($t !== false ? ' — odesláno částečně' : ''));
+    error_log('[fw] json_text: ' . $err . ($t !== false ? ' - sent partially' : ''));
     return $t === false ? '' : $t;
 }

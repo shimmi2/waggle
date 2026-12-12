@@ -1,22 +1,22 @@
 <?php
 /* =====================================================================
- *  config.inc — veškeré nastavení projektu na jednom místě.
- *  Načítá se jako PRVNÍ, ještě před fw.inc, aby mohl přebít jeho výchozí
- *  hodnoty (fw.inc používá defined() || define()).
+ *  config.inc — all project settings in one place.
+ *  Loaded FIRST, before fw.inc, so it can override its defaults
+ *  (fw.inc uses defined() || define()).
  *
- *  NA PRODUKCI: FW_DEBUG na false a tajné klíče mimo webroot.
+ *  IN PRODUCTION: FW_DEBUG to false and secret keys outside the webroot.
  * ===================================================================== */
 
 /* ---- framework ---------------------------------------------------- */
-define('FW_DEBUG', true);          // chybová hláška prozradí cesty na disku
+define('FW_DEBUG', true);          // the error message reveals paths on disk
 
-/* ---- přihlášení --------------------------------------------------- */
-define('AUTH_SECRET', 'demo-secret-zmen-me-v-produkci');
+/* ---- login -------------------------------------------------------- */
+define('AUTH_SECRET', 'demo-secret-change-me-in-production');
 define('AUTH_TTL',    3600);
 
-/* ---- push kanály -------------------------------------------------- */
-define('STREAM_SUB_PORT', 8443);                              // veřejně, TLS
-define('STREAM_PUB_URL',  'http://127.0.0.1:8081/nchan/pub'); // jen localhost
+/* ---- push channels ------------------------------------------------ */
+define('STREAM_SUB_PORT', 8443);                              // public, TLS
+define('STREAM_PUB_URL',  'http://127.0.0.1:8081/nchan/pub'); // localhost only
 define('STREAM_TTL',      3600);
-define('STREAM_PHP',      '/usr/bin/php8.4');                 // interpret pro workera na pozadí
+define('STREAM_PHP',      '/usr/bin/php8.4');                 // interpreter for the background worker
 define('STREAM_STORE',    __DIR__ . '/data/tokens.json');

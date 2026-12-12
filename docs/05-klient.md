@@ -20,7 +20,8 @@ Fw.init({
     params:  { skin: 'lte' },      // přidá se ke KAŽDÉMU požadavku
     channel: 'fw:moje-app',        // kanál mezi okny; false = vypnout
     restore:   true,               // po reloadu otevřít poslední obrazovku
-    deepLinks: false               // odkaz zvenku poslat serveru jako fw_route
+    deepLinks: false,              // odkaz zvenku poslat serveru jako fw_route
+    lang:    'cs'                  // jazyk textů; jinak <html lang>
 });
 ```
 
@@ -38,7 +39,7 @@ parametr `fw_route` a rozhodne server:
 
 BFF, které `fw_route` nečte, se chová jako dřív a otevře úvodní obrazovku.
 Obrazovka otevřená přes `fw_route` přijde na prázdnou stránku, takže musí
-nakreslit celý rámec, ne jen `#main` — v knihovně to dělá `jen_main()`. Obrazovky, které
+nakreslit celý rámec, ne jen `#main` — v knihovně to dělá `main_only()`. Obrazovky, které
 smí odkaz otevřít, **musí BFF výslovně vyjmenovat** — `fw_route()` ve
 [06 — Server](06-server.md). Akce do seznamu nepatří nikdy: odkaz
 `#?function=do_delete&id=42` by ji provedl jménem toho, kdo na něj klikl.
@@ -187,6 +188,33 @@ Výchozí implementace píše do `#fw_error` a přidá třídu `fw-note-<kind>`,
 takže barvu řeší CSS. `app2.js` ukazuje, jak `Fw.notify` nahradit
 Bootstrap toastem s ikonou a dobou zobrazení podle druhu.
 
+## Jazyk
+
+Texty, které knihovna ukazuje uživateli, jsou v kódu **anglicky** a samy
+jsou klíčem překladu. Ostatní jazyky jsou všechny v jednom souboru
+`fw-texts.js`, načteném hned za `fw.js`. Jazyk je `Fw.lang`: z
+`Fw.init({ lang })`, jinak z `<html lang>`.
+
+```html
+<html lang="cs">
+<script src="fw.js"></script>
+<script src="fw-texts.js"></script>   <!-- bez něj anglicky -->
+<script src="fw-agent.js"></script>
+```
+
+```js
+Fw.t('HTTP {status} while loading {url}', { status: 404, url: u });
+Object.assign(Fw.texts.cs, { 'Book saved.': 'Kniha uložena.' });   // texty projektu
+```
+
+Klient posílá jazyk s každým požadavkem jako parametr `fw_lang`, takže
+hlášky serveru mluví stejně ([06](06-server.md#jazyk)). Jazyk se dá
+přepnout za běhu, `Fw.setLang('de')`.
+
+Chybějící překlad se ukáže anglicky. Jiný jazyk: přidej do `fw-texts.js`
+blok, třeba `de: { … }`. Texty pro vývojáře (konzole) a pro model
+zůstávají anglicky vždycky.
+
 ## Přehled API
 
 | | |
@@ -194,8 +222,12 @@ Bootstrap toastem s ikonou a dobou zobrazení podle druhu.
 | `Fw.init(cfg)` | start |
 | `Fw.send(fn, params, opts)` | požadavek na API |
 | `Fw.local(cmds)` / `Fw.broadcast(cmds, self)` | lokální / mezi okny |
-| `Fw.subscribe(name, url, token)` / `Fw.unsubscribe(name)` | push |
+| `Fw.subscribe(name, url, token, key)` / `Fw.unsubscribe(name)` | push |
 | `Fw.register(op, fn)` | vlastní operace |
-| `Fw.on(hook, fn)` / `Fw.guards` | lifecycle a guardy |
+| `Fw.on(hook, fn)` / `Fw.guards` | lifecycle (`beforeReplace`, `afterReplace`, `beforeSend`) a guardy |
 | `Fw.nodes(sel)` | normalizovaný `querySelectorAll` |
+| `Fw.t(s, vars)` / `Fw.texts` / `Fw.lang`, `Fw.setLang()` | překlad textů pro uživatele, viz [Jazyk](#jazyk) |
 | `Fw.dispatch(batch, ctx)` / `Fw.line(text, ctx)` | ruční vstup do pipeline |
+| `Fw.aiInfo()` | co je v oknech vidět, pro agenta (příkaz `ai_info`, [18](18-chat.md)) |
+| `Fw.agent` | dialogy agenta, `fw-agent.js` ([16](16-agent-protokol.md)) |
+| `Fw.chat` | chat s agentem, `fw-chat.js` ([18](18-chat.md)) |

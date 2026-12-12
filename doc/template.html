@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="cs">
+<html lang="{{LANG}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Waggle — příkazy po drátě</title>
+<title>{{TITLE}}</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:wght@400;600;700&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
 :root{
@@ -81,30 +81,28 @@ html{scroll-behavior:smooth}
 <div class="shell">
 
 <header class="mast">
-  <p class="eyebrow">Dokumentace · v1 · PHP 7.4+ · generováno {{DATE}}</p>
+  <p class="eyebrow">{{EYEBROW}} · {{OTHER}}</p>
   <h1>Waggle</h1>
   <p class="podtitul">Let's say adieu to the overlayered, fat and slow balls of dirt called high-level frameworks — and open a new era: agentic coding, top speed, safe and simple apps.</p>
-  <p class="thesis">Tenký klient nad PHP. Server posílá <strong>příkazy</strong> a hotové kusy HTML,
-     klient je aplikuje na DOM. Žádný build step, žádné závislosti, žádný SPA router.</p>
+  <p class="thesis">{{THESIS}}</p>
   <div class="specimen">
-    <span class="cap">Jedna dávka, NDJSON, jeden řádek</span>
-    <code>{"v":1,"cmds":[{"op":"notify","kind":"success","message":"Uloženo."},
-            {"op":"html","sel":"main","content":"&lt;h1&gt;Přehled&lt;/h1&gt;"},
+    <span class="cap">{{CAP}}</span>
+    <code>{"v":1,"cmds":[{"op":"notify","kind":"success","message":"{{SAVED}}"},
+            {"op":"html","sel":"main","content":"&lt;h1&gt;{{OVERVIEW}}&lt;/h1&gt;"},
             {"op":"history","url":"#?function=index"}]}</code>
   </div>
 </header>
 
 <div class="layout">
-  <nav class="toc" aria-label="Obsah">
-    <h2>Obsah</h2>
+  <nav class="toc" aria-label="{{TOC}}">
+    <h2>{{TOC}}</h2>
     <ul>
 {{NAV}}    </ul>
   </nav>
   <main>
 {{BODY}}
     <footer>
-      <p>Generováno z <code>docs/*.md</code> příkazem <code>php doc/build.php</code>.
-         Zdroj je markdown, tahle stránka je jen výstup — needituj ji ručně.</p>
+      <p>{{FOOTER}}</p>
     </footer>
   </main>
 </div>

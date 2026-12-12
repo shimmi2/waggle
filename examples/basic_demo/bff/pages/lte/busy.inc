@@ -1,87 +1,87 @@
 <div class="row"><div class="col-md-9">
 <div class="card card-primary card-outline">
   <div class="card-header"><h3 class="card-title">
-    <i class="bi bi-hourglass me-1"></i>Zaneprázdněno — jedna operace, čtyři chování</h3></div>
+    <i class="bi bi-hourglass me-1"></i>Busy — one operation, four behaviours</h3></div>
 
   <div class="card-body">
     <p class="text-secondary small mb-3">
-      Na drátě je to vždycky <code>{"op":"busy"}</code>. Překryv si framework
-      vyrobí sám nad libovolným prvkem — stránka si pro něj nic nepřipravuje.
-      Porovnej s <a href="#?function=progress" data-fw>Průběhem zpracování</a>,
-      kde si bar drží stránka a server sahá na jeho atributy.</p>
+      On the wire it is always <code>{"op":"busy"}</code>. The framework makes
+      the overlay itself over any element — the page prepares nothing for it.
+      Compare with <a href="#?function=progress" data-fw>Processing progress</a>,
+      where the page keeps the bar and the server touches its attributes.</p>
 
     <div id="busy_zone" class="border rounded p-4 text-center bg-body-tertiary" style="min-height:190px">
       <div class="display-6 text-secondary"><i class="bi bi-table"></i></div>
-      <div class="text-secondary">Sem se vejde obsah, nad kterým překryv leží.</div>
+      <div class="text-secondary">Content the overlay lies over fits here.</div>
       <div id="busy_out" class="mt-2 small">&nbsp;</div>
     </div>
   </div>
 
   <div class="card-footer d-flex flex-wrap gap-2">
     <a href="#?function=busy_quick"  data-fw class="btn btn-outline-secondary btn-sm">
-      <i class="bi bi-lightning me-1"></i>Krátká operace (150 ms)</a>
+      <i class="bi bi-lightning me-1"></i>Short operation (150 ms)</a>
     <a href="#?function=busy_phases" data-fw class="btn btn-outline-primary btn-sm">
-      <i class="bi bi-three-dots me-1"></i>Tři fáze, kolečko</a>
+      <i class="bi bi-three-dots me-1"></i>Three phases, spinner</a>
     <a href="#?function=busy_bar"    data-fw class="btn btn-primary btn-sm">
-      <i class="bi bi-bar-chart-steps me-1"></i>Kolečko → pruh s procenty</a>
+      <i class="bi bi-bar-chart-steps me-1"></i>Spinner → bar with percentages</a>
     <a href="#?function=busy_clear"  data-fw class="btn btn-outline-danger btn-sm">
-      <i class="bi bi-eraser me-1"></i>Překreslení okna překryv sundá</a>
+      <i class="bi bi-eraser me-1"></i>Redrawing the window removes the overlay</a>
     <a href="#?function=busy_slow"   data-fw class="btn btn-dark btn-sm"
-       data-busy="Kompletuji data…" data-busy-sel="#busy_zone">
-      <i class="bi bi-mouse me-1"></i>data-busy — bez serveru</a>
+       data-busy="Assembling data…" data-busy-sel="#busy_zone">
+      <i class="bi bi-mouse me-1"></i>data-busy — without the server</a>
     <a href="#?function=busy_slow"   data-fw class="btn btn-outline-dark btn-sm"
-       data-busy="Hledej mě — jsem vidět i tady dole." data-busy-sel="#busy_tall">
-      <i class="bi bi-arrows-expand me-1"></i>Vysoký div (odscrolluj dolů)</a>
+       data-busy="Find me — I am visible down here too." data-busy-sel="#busy_tall">
+      <i class="bi bi-arrows-expand me-1"></i>Tall div (scroll down)</a>
   </div>
 </div>
 
 <div class="alert alert-light border mt-2 mb-0 small">
   <i class="bi bi-stopwatch me-1"></i>
-  <b>Krátká operace neukáže nic.</b> Prvních 300 ms se nekreslí. Kdyby problikla,
-  působila by pomaleji, než ve skutečnosti je — záblesk mozek čte jako zádrhel.
+  <b>A short operation shows nothing.</b> The first 300 ms are not drawn. If it
+  flashed, it would feel slower than it really is — the brain reads a flash as a hitch.
 </div>
 
 <div class="alert alert-light border mt-2 mb-0 small">
   <i class="bi bi-arrow-repeat me-1"></i>
-  <b>Tři fáze jsou tři obyčejná volání</b> — „připravuji", „počítám", „dokončuji".
-  Jedno okno = jeden překryv, takže se nehromadí a klient si nic nepamatuje.
+  <b>Three phases are three ordinary calls</b> — "preparing", "computing", "finishing".
+  One window = one overlay, so they do not pile up and the client remembers nothing.
 </div>
 
 <div class="alert alert-light border mt-2 mb-0 small">
   <i class="bi bi-bar-chart-steps me-1"></i>
-  <b>Kolečko a pruh nejsou dva typy.</b> Bez <code>pct</code> se točí, s <code>pct</code>
-  se to promění v pruh. Proto jde začít „prohledávám…" a přepnout na procenta
-  ve chvíli, kdy je konečně známé, kolik toho je.
+  <b>Spinner and bar are not two types.</b> Without <code>pct</code> it spins, with
+  <code>pct</code> it turns into a bar. So you can start with "searching…" and switch
+  to percentages the moment it is finally known how much there is.
 </div>
 
 <div class="alert alert-primary border mt-2 mb-0 small">
   <i class="bi bi-mouse me-1"></i>
-  <b>Poslední tlačítko neposílá žádný busy.</b> Má jen
-  <code>data-busy="Kompletuji data…"</code> a překryv si pustí prohlížeč sám —
-  ví přece, že odeslal a čeká. Tímhle se pokryje ten nejčastější případ bez
-  jediného řádku na straně serveru a bez nchanu. Operace <code>busy</code>
-  je pro to, co zná <b>jen</b> server: procenta, fáze, počty.
+  <b>The data-busy buttons send no busy.</b> They only have
+  <code>data-busy="Assembling data…"</code> and the browser starts the overlay itself —
+  it knows it sent a request and is waiting. This covers the most common case
+  without a single line on the server side and without nchan. The <code>busy</code>
+  operation is for what <b>only</b> the server knows: percentages, phases, counts.
 </div>
 
 <div class="alert alert-success border mt-2 mb-0 small">
   <i class="bi bi-broadcast me-1"></i>
-  <b>Doručuje se pushem, ne streamem.</b> PHP si drží request a mezi kroky volá
-  <code>fw_publish()</code> — krátký POST na nchan na localhostu. Apache v té
-  cestě vůbec není, takže jeho buffering nic nedrží. Proto tady nejsou potřeba
-  ani <code>fw_stream_start()</code>, ani worker na pozadí.
+  <b>Delivered by push, not a stream.</b> PHP keeps the request and calls
+  <code>fw_publish()</code> between steps — a short POST to nchan on localhost.
+  Apache is not in that path at all, so its buffering holds nothing. That is why
+  neither <code>fw_stream_start()</code> nor a background worker is needed here.
 </div>
 <div class="card mt-3">
   <div class="card-header"><h3 class="card-title">
-    <i class="bi bi-arrows-expand me-1"></i>Div vyšší než obrazovka</h3></div>
+    <i class="bi bi-arrows-expand me-1"></i>A div taller than the screen</h3></div>
   <div class="card-body">
     <p class="text-secondary small">
-      Klikni na „Vysoký div", odscrolluj kamkoli a text je pořád vidět. Obsah
-      překryvu sedí ve vnitřním pásu s <code>position:sticky</code>, takže ho
-      prohlížeč sám drží ve výřezu. Bez toho by přistál v geometrickém středu
-      téhle roury — tedy nikde.</p>
+      Click "Tall div", scroll anywhere and the text is still visible. The overlay
+      content sits in an inner strip with <code>position:sticky</code>, so the
+      browser keeps it in the viewport itself. Without that it would land in the
+      geometric centre of this tube — i.e. nowhere.</p>
     <div id="busy_tall" class="border rounded bg-body-tertiary p-3" style="height:2400px">
-      <div class="text-secondary">začátek roury</div>
-      <div class="text-secondary" style="margin-top:2300px">konec roury</div>
+      <div class="text-secondary">start of the tube</div>
+      <div class="text-secondary" style="margin-top:2300px">end of the tube</div>
     </div>
   </div>
 </div>

@@ -1,52 +1,55 @@
 <?php
 /* =====================================================================
- *  fw.inc — serverová část Waggle
+ *  fw.inc — the server side of Waggle
  *  https://github.com/shimmi2/waggle
  *
  *  Copyright 2026 Tomáš Šimek
  *  SPDX-License-Identifier: Apache-2.0
- *  Plné znění licence: soubor LICENSE, nebo
+ *  Full licence text: the LICENSE file, or
  *  http://www.apache.org/licenses/LICENSE-2.0
  *
- *  Protokol: NDJSON, jedna dávka {"v":1,"cmds":[...]} na řádek.
- *  Framework NEŘEŠÍ databázi ani escapování pro cílový kontext.
- *  Garantuje pouze hygienu vstupu: skalární string omezené délky bez NUL.
+ *  Protocol: NDJSON, one batch {"v":1,"cmds":[...]} per line.
+ *  The framework does NOT deal with the database or escaping for the
+ *  target context. It guarantees only input hygiene: a scalar string of
+ *  bounded length without NUL.
  * ===================================================================== */
 
-/* Výchozí hodnoty. Projekt je může přebít tím, že si je nadefinuje
-   DŘÍV, než načte fw.inc — viz api/config.inc. */
-/* FW_RELEASE je vydání knihovny, FW_V je verze protokolu na drátě.
-   Mění se nezávisle: protokol zůstává 1, dokud se nezmění formát dávky.
-   Bez tohohle čísla se u běžícího projektu nedalo zjistit, co v něm je. */
-/* Hygiena vstupu a výstupu bydlí vedle, v io.inc — potřebuje ji i vrstva,
-   která o Waggle nemá vědět, a dvě kopie téhož by se rozešly. Soubor musí
-   ležet VEDLE tohohle; rozváží ho tools/fwdeploy.sh spolu s ním. */
+/* Defaults. A project can override them by defining them BEFORE it
+   loads fw.inc — see api/config.inc. */
+/* FW_RELEASE is the library release, FW_V the protocol version on the
+   wire. They change independently: the protocol stays 1 until the batch
+   format changes. Without this number there was no way to tell what a
+   running project contains. */
+/* Input and output hygiene lives next door, in io.inc — a layer that must
+   not know about Waggle needs it too, and two copies would drift apart.
+   The file must lie NEXT TO this one; tools/fwdeploy.sh ships them
+   together. */
 require_once __DIR__ . '/io.inc';
 
-defined('FW_RELEASE')    || define('FW_RELEASE', '1.10.2');
+defined('FW_RELEASE')    || define('FW_RELEASE', '2.0.0');
 defined('FW_V')          || define('FW_V', 1);
-/* '' = žádné CORS, BFF je na stejném původu jako aplikace (výchozí);
-   '*' = odrazit jakýkoli Origin; nebo seznam adres oddělený čárkami:
-   'https://app.priklad.cz,https://admin.priklad.cz'. */
+/* '' = no CORS, the BFF is on the same origin as the app (default);
+   '*' = reflect any Origin; or a comma-separated list of addresses:
+   'https://app.example.com,https://admin.example.com'. */
 defined('FW_CORS')       || define('FW_CORS', '');
-defined('FW_DEBUG')      || define('FW_DEBUG', false);    // true = chyby prozradí cesty
-defined('FW_STREAM_PAD') || define('FW_STREAM_PAD', 8192); // viz fw_stream_start()
+defined('FW_DEBUG')      || define('FW_DEBUG', false);    // true = errors reveal paths
+defined('FW_STREAM_PAD') || define('FW_STREAM_PAD', 8192); // see fw_stream_start()
 
-$FW_QUEUE   = [];      // fronta příkazů čekajících na odeslání
-$FW_STARTED = false;   // odešly už hlavičky? (rozhoduje o způsobu hlášení chyby)
-$FW_DIRECT  = null;    // rozpracovaný start_direct_answer()
-$FW_DONE    = false;   // pojistka proti dvojímu doběhnutí
+$FW_QUEUE   = [];      // queue of commands waiting to be sent
+$FW_STARTED = false;   // have the headers gone out? (decides how an error is reported)
+$FW_DIRECT  = null;    // start_direct_answer() in progress
+$FW_DONE    = false;   // guard against finishing twice
 
 /* ---------------------------------------------------------------------
- *  VÝSTUP
- *  send_answer()   jen zařadí do fronty  -> odpověď je atomická
- *  flush_answer()  odešle frontu hned    -> jen pro asynchronní případ
- *  finish_answer() odešle a ukončí
+ *  OUTPUT
+ *  send_answer()   only queues           -> the response is atomic
+ *  flush_answer()  sends the queue now   -> only for the async case
+ *  finish_answer() sends and ends
  * ------------------------------------------------------------------- */
 
 function send_answer(array $cmds): void {
     global $FW_QUEUE;
-    if (isset($cmds['op'])) $cmds = [$cmds];          // povol i jediný příkaz
+    if (isset($cmds['op'])) $cmds = [$cmds];          // allow a single command too
     foreach ($cmds as $c) $FW_QUEUE[] = $c;
 }
 
@@ -56,26 +59,28 @@ function fw_start_output(): void {
     $FW_STARTED = true;
     header('Content-Type: application/x-ndjson; charset=utf-8');
     header('Cache-Control: no-store');
-    header('X-Accel-Buffering: no');                   // ať proxy nezdrží stream
+    header('X-Accel-Buffering: no');                   // so the proxy does not hold the stream back
     if (function_exists('apache_setenv')) @apache_setenv('no-gzip', '1');
     @ini_set('zlib.output_compression', '0');
     fw_cors();
 }
 
-/* CORS — aby BFF mohlo v produkci žít na jiném hostu než frontend.
+/* CORS — so the BFF can live on a different host than the frontend in
+ *  production.
  *
- *  FW_CORS je '' (žádné CORS), '*' (odrazí jakýkoli Origin), nebo seznam
- *  adres oddělený čárkami. Výchozí je '': dokud aplikace a BFF leží na
- *  stejném původu, CORS není potřeba a nemá se otevírat. Kdo je rozdělí
- *  na hosty, CORS zapne vědomě — '*' nebo seznamem.
+ *  FW_CORS is '' (no CORS), '*' (reflects any Origin), or a
+ *  comma-separated list of addresses. The default is '': while the app
+ *  and the BFF share an origin, CORS is not needed and should not be
+ *  opened. Whoever splits them onto hosts turns CORS on deliberately —
+ *  with '*' or a list.
  *
- *  '*' sama o sobě díra není: token sezení jde hlavičkou a leží
- *  v localStorage, takže cizí stránka se k němu nedostane a dostane jen
- *  přihlašovací obrazovku. U aplikace, která se drží cookie (typicky
- *  migrovaný monolit), je to ale zásadní rozdíl — tam patří seznam.
+ *  '*' alone is not a hole: the session token travels in a header and is
+ *  kept in localStorage, so a foreign page cannot reach it and gets only
+ *  the login screen. For an app that relies on a cookie (typically a
+ *  migrated monolith) it is a crucial difference — use a list there.
  *
- *  Při '' se hlavičky nesahají vůbec, ani se neodebírají: projekt, který
- *  si CORS skládá sám, tím nepřijde o své. */
+ *  With '' the headers are not touched at all, not even removed: a
+ *  project that builds CORS itself does not lose its own. */
 function fw_cors(): void {
     if (FW_CORS === '') return;
     $o = in_header('Origin');
@@ -86,8 +91,9 @@ function fw_cors(): void {
         foreach (explode(',', FW_CORS) as $p)
             if (rtrim(trim($p), '/') === rtrim($o, '/')) { $ok = true; break; }
         if (!$ok) {
-            /* Nic neposlat je správná odpověď: prohlížeč spojení zablokuje
-               sám a server nemusí řešit, jestli vrátit 403 nebo mlčet. */
+            /* Sending nothing is the right answer: the browser blocks the
+               connection itself and the server need not decide between
+               403 and silence. */
             header_remove('Access-Control-Allow-Origin');
             header_remove('Access-Control-Allow-Credentials');
             header('Vary: Origin');
@@ -108,7 +114,7 @@ function flush_answer(): void {
     $stray = fw_stray();
     if (ob_get_level() > 0) ob_clean();
     if ($stray !== '' && FW_DEBUG)
-        $FW_QUEUE[] = ['op' => 'debug', 'message' => 'nezachycený výstup PHP', 'data' => $stray];
+        $FW_QUEUE[] = ['op' => 'debug', 'message' => 'uncaught PHP output', 'data' => $stray];
     if (!$FW_QUEUE) return;
     fw_start_output();
     echo json_text(['v' => FW_V, 'cmds' => array_values($FW_QUEUE)]), "\n";
@@ -116,9 +122,10 @@ function flush_answer(): void {
     fw_pump();
 }
 
-/* PHP-FPM má vlastní output_buffering (typicky 4096) POD naším bufferem.
-   Pouhé ob_flush() by dávku jen přesypalo do něj a klient by ji uviděl
-   až po naplnění 4 kB. Proto protlač všechny úrovně a pak flush(). */
+/* PHP-FPM has its own output_buffering (typically 4096) BELOW our
+   buffer. A bare ob_flush() would only pour the batch into it and the
+   client would see it after 4 kB fill up. So push through all levels
+   and then flush(). */
 function fw_pump(): void {
     for ($i = ob_get_level(); $i > 0; $i--) @ob_flush();
     @flush();
@@ -131,7 +138,7 @@ function finish_answer(): void {
     flush_answer();
 }
 
-/* Chyba: před prvním bajtem -> HTTP status, po něm -> příkaz error. */
+/* Error: before the first byte -> HTTP status, after it -> error command. */
 function throw_http_error(int $code, string $msg): void {
     global $FW_STARTED, $FW_QUEUE, $FW_DONE;
     if (!$FW_STARTED) {
@@ -146,17 +153,19 @@ function throw_http_error(int $code, string $msg): void {
     exit;
 }
 
-/* Zahájení streamu. Volat jen z endpointu, který posílá dávky průběžně.
+/* Starts a stream. Call only from an endpoint that sends batches
+   continuously.
 
-   Apache (mod_proxy_fcgi + core output filter) drží prvních ~8 kB výstupu
-   bez ohledu na flush(). U běžné odpovědi to nevadí — doletí celá naráz —
-   ale u progress baru by se prvních ~40 % objevilo najednou se zpožděním.
-   Výplň buffer naplní a stream se rozjede okamžitě.
+   Apache (mod_proxy_fcgi + core output filter) holds the first ~8 kB of
+   output regardless of flush(). For a normal response it does not
+   matter — it arrives at once — but with a progress bar the first ~40 %
+   would appear together, late. The padding fills the buffer and the
+   stream starts immediately.
 
-   Řádek samých mezer klient v Fw.line() zahodí (trim -> prázdné),
-   takže to nestojí ani jeden JSON.parse.
+   A line of only spaces is dropped by the client in Fw.line() (trim ->
+   empty), so it does not cost a single JSON.parse.
 
-   Čistší, ale globální alternativa: flushpackets=on u proxy_fcgi. */
+   A cleaner but global alternative: flushpackets=on for proxy_fcgi. */
 function fw_stream_start(): void {
     fw_start_output();
     echo str_repeat(' ', FW_STREAM_PAD), "\n";
@@ -164,38 +173,53 @@ function fw_stream_start(): void {
 }
 
 /* ---------------------------------------------------------------------
- *  ZANEPRÁZDNĚNO — překryv „pracuji" nad prvkem.
+ *  BUSY — a "working" overlay over an element.
  *
- *  Sám o sobě je to jen stavitel jednoho příkazu. Užitečný je až tehdy,
- *  když se dostane ke klientovi DŘÍV než výsledek — tedy streamem
- *  (fw_stream_start + fw_pump) nebo pushem (fw_publish). Poslaný ve
- *  stejné dávce jako pomalá práce nic neřeší, protože dávka dorazí
- *  až s ní.
+ *  On its own this only builds one command. It is useful only when it
+ *  reaches the client BEFORE the result — by stream (fw_stream_start +
+ *  fw_pump) or by push (fw_publish). Sent in the same batch as the slow
+ *  work it solves nothing, because the batch arrives with it.
  * ------------------------------------------------------------------- */
 
-/* Hluboký odkaz. Klient s deepLinks posílá při startu do index parametr
- * fw_route — obsah hashe z adresy, např. "function=books&q=x". Hash ale
- * může napsat kdokoli, kdo uživateli pošle odkaz, takže se otevře JEN
- * obrazovka, kterou BFF výslovně vyjmenuje. Akce (do_delete…) do seznamu
- * nepatří nikdy: odkaz zvenku by ji provedl jménem toho, kdo klikl.
+/* Tells the agent what is visible in a window (docs/18). Text or an
+ * array; the endpoint's author decides what is in it. Sent AFTER the
+ * html of the same window, because redrawing deletes the old info.
+ *
+ *     send_answer(fw_ai_info('screen books, filtered_by: genre 5, displayed ids: 1,2,3'));
+ *
+ * Ids, filters and screen names belong here. Texts from other people
+ * (notes, reviews) do NOT: the model would read them as part of its
+ * instructions. */
+function fw_ai_info($info, string $win = 'main'): array {
+    return ['op' => 'ai_info', 'win' => $win, 'info' => $info];
+}
+
+/* Deep link. A client with deepLinks sends the fw_route parameter to
+ * index at start — the content of the address hash, e.g.
+ * "function=books&q=x". But anyone who sends the user a link can write
+ * the hash, so ONLY a screen the BFF explicitly lists opens. Actions
+ * (do_delete…) never belong on the list: an external link would perform
+ * them in the name of whoever clicked.
  *
  *     if ($function === 'index' && ($r = fw_route(['books', 'genres']))) {
  *         [$function, $p] = $r;
- *         $_REQUEST += $p;     // skutečný požadavek vyhrává
+ *         $_REQUEST += $p;     // the real request wins
  *     }
  *
- * Pořadí je důležité: parametry z odkazu se jen DOPLNÍ. Co poslal klient
- * sám (Fw.init params — skin, jazyk, tenant), odkaz nepřepíše.
+ * The order matters: parameters from the link are only ADDED. What the
+ * client sent itself (Fw.init params — skin, language, tenant) the link
+ * does not overwrite.
  *
- * Vrací [funkce, parametry], nebo null, když odkaz chybí nebo míří jinam. */
-function fw_route(array $obrazovky): ?array {
+ * Returns [function, params], or null when the link is missing or
+ * points elsewhere. */
+function fw_route(array $screens): ?array {
     $r = in_str('fw_route', 2048);
     if ($r === '') return null;
     parse_str($r, $p);
     $fn = $p['function'] ?? '';
-    if (!is_string($fn) || !is_word($fn) || !in_array($fn, $obrazovky, true)) return null;
-    /* Z cizího odkazu jen obyčejné hodnoty: vnořená pole (a[b]=…) by
-       podstrčila data tam, kde server čte in_rows(). */
+    if (!is_string($fn) || !is_word($fn) || !in_array($fn, $screens, true)) return null;
+    /* From a foreign link only plain values: nested arrays (a[b]=…) would
+       slip data in where the server reads in_rows(). */
     $p = array_filter($p, 'is_string');
     unset($p['function'], $p['fw_route']);
     return [$fn, $p];
@@ -208,8 +232,8 @@ function fw_busy(string $sel, string $text = '', ?int $pct = null): array {
     return $c;
 }
 
-function fw_busy_done(string $sel, string $text = 'Hotovo'): array {
-    return ['op' => 'busy', 'sel' => $sel, 'state' => 'done', 'text' => $text];
+function fw_busy_done(string $sel, ?string $text = null): array {
+    return ['op' => 'busy', 'sel' => $sel, 'state' => 'done', 'text' => $text ?? fw_t('Done')];
 }
 
 function fw_busy_off(string $sel): array {
@@ -217,35 +241,59 @@ function fw_busy_off(string $sel): array {
 }
 
 /* ---------------------------------------------------------------------
- *  PUSH — publikace dávky do nchanu.
- *  Krátký POST na localhost, žádný trvale běžící PHP proces.
- *  Vrací false, když broker neběží; volající se může rozhodnout.
+ *  PUSH — publishing a batch to nchan.
+ *  A short POST to localhost, no permanently running PHP process.
+ *  Returns false when the broker is down; the caller may decide.
  * ------------------------------------------------------------------- */
 
-/* $key podepíše dávku. Token kanálu ho nenahradí: token je zároveň jméno
-   kanálu, takže ho zná každý, kdo do něj smí publikovat — podepsat jím by
-   znamenalo napsat klíč na dveře, které jím zamykáme. Klíč se ke klientovi
-   dostane příkazem subscribe, tedy odpovědí serveru, a kanálem nikdy
-   neprojde.
-   Bez klíče projdou na klientovi jen příkazy z Fw.access.push, tedy
-   kreslení, které neumí spustit kód. S klíčem cokoli — včetně html. */
+/* $key signs the batch. The channel token cannot replace it: the token
+   is also the channel name, so everyone allowed to publish knows it —
+   signing with it would mean writing the key on the door it locks. The
+   key reaches the client with the subscribe command, i.e. in a server
+   response, and never passes through the channel.
+   Without a key the client accepts only commands from Fw.access.push,
+   i.e. drawing that cannot run code. With a key anything — html too. */
 function fw_publish(string $pub_url, string $token, array $cmds,
-                    float $timeout = 2.0, string $key = ''): bool {
+                    float $timeout = 2.0, string $key = '', bool $from_agent = false): bool {
+    /* When called by the agent (docs/15) nothing is pushed. The screen it
+       asked for reaches the user only after their consent — whereas
+       progress the endpoint sent by itself would jump into all tabs at
+       once and stay there after a rejection. Returns true: for the
+       endpoint nothing happened. A push that must go through anyway
+       asks for it with the last parameter. */
+    if (!$from_agent && in_agentic()) return true;
+
     if (isset($cmds['op'])) $cmds = [$cmds];
 
     if ($key !== '') {
-        /* Podepisuje se PŘESNĚ ten text, který se pošle, a pošle se jako
-           řetězec. Kdyby se podepisovalo pole a klient si ho serializoval
-           znovu, rozešly by se implementace json_encode a JSON.stringify
-           a podpis by občas neseděl bez zjevné příčiny. */
-        $vnitrek = json_text(array_values($cmds));
+        /* EXACTLY the text that is sent is signed, and it is sent as a
+           string. If an array were signed and the client serialised it
+           again, the json_encode and JSON.stringify implementations
+           would drift and the signature would sometimes fail for no
+           obvious reason. */
+        $inner = json_text(array_values($cmds));
         $body = json_text(['v'   => FW_V,
-                           'sig' => hash_hmac('sha256', $vnitrek, $key),
-                           'p'   => $vnitrek]);
+                           'sig' => hash_hmac('sha256', $inner, $key),
+                           'p'   => $inner]);
     } else {
         $body = json_text(['v' => FW_V, 'cmds' => array_values($cmds)]);
     }
+    return fw_publish_raw($pub_url, $token, $body, $timeout);
+}
 
+/* Agent message (protocol v2, docs/16). ALWAYS signed, in full,
+   including metadata — hence the key is mandatory. $msg carries
+   mcp_session, seq, caller and one of block / cmds / step / expired. */
+function fw_publish_agent(string $pub_url, string $token, array $msg,
+                          string $key, float $timeout = 2.0): bool {
+    if ($key === '') { error_log('[fw] agent message without a key is not sent'); return false; }
+    $inner = json_text(['v' => 2] + $msg);
+    return fw_publish_raw($pub_url, $token,
+        json_text(['v' => 2, 'sig' => hash_hmac('sha256', $inner, $key), 'p' => $inner]), $timeout);
+}
+
+/* The actual POST to the broker. Call fw_publish() or fw_publish_agent(). */
+function fw_publish_raw(string $pub_url, string $token, string $body, float $timeout): bool {
     $ctx = stream_context_create(['http' => [
         'method'        => 'POST',
         'header'        => "Content-Type: application/json\r\nContent-Length: " . strlen($body) . "\r\n",
@@ -258,21 +306,28 @@ function fw_publish(string $pub_url, string $token, array $cmds,
     $r = @file_get_contents($pub_url . $sep . 'token=' . rawurlencode($token), false, $ctx);
     if ($r === false) return false;
 
-    /* nchan odpoví 201/202 když někdo poslouchá, 202 i když nikdo. */
+    /* nchan answers 201/202 when someone listens, 202 even when nobody does. */
     foreach ($http_response_header ?? [] as $h)
-        if (strncmp($h, 'HTTP/', 5) === 0) return (int)substr($h, 9, 3) < 400;
+        if (strncmp($h, 'HTTP/', 5) === 0) {
+            $status = (int)substr($h, 9, 3);
+            if ($status >= 400)
+                error_log("[fw] push refused, HTTP $status, " . strlen($body) . ' bytes'
+                          . ($status === 413 ? ' - raise client_max_body_size for /nchan/pub' : ''));
+            return $status < 400;
+        }
     return true;
 }
 
 /* ---------------------------------------------------------------------
- *  PŘÍMÉ SERVÍROVÁNÍ STRÁNEK
- *  Původní soubory jen mírně upravíme; jejich výstup zachytí buffer.
+ *  SERVING PAGES DIRECTLY
+ *  The original files are changed only slightly; a buffer captures
+ *  their output.
  * ------------------------------------------------------------------- */
 
 function start_direct_answer(array $cmd): void {
     global $FW_DIRECT;
     $FW_DIRECT = $cmd + ['op' => 'html'];
-    ob_start();                                        // vnořený buffer pro obsah
+    ob_start();                                        // nested buffer for the content
 }
 
 function finish_direct_answer(): void {
@@ -284,26 +339,32 @@ function finish_direct_answer(): void {
 }
 
 /* ---------------------------------------------------------------------
- *  BOOTSTRAP — volat jako první řádek endpointu.
+ *  BOOTSTRAP — call as the first line of the endpoint.
  * ------------------------------------------------------------------- */
 
 function fw_boot(): void {
-    @ini_set('display_errors', '0');                   // notice nesmí rozbít NDJSON
-    /* POZOR: tady bylo ob_end_flush(), přestože komentář říká „zahoď".
-       Flush implicitního bufferu odešle, co v něm je — a tím potvrdí
-       odpověď i s výchozími hlavičkami PHP. Všechny pozdější header()
-       v fw_start_output() a fw_cors() pak selžou na „headers already
-       sent", odpověď odejde jako text/html BEZ Access-Control-Allow-Origin
-       a prohlížeč to ohlásí jako chybu CORS. Jediný zatoulaný bajt před
-       fw_boot() stačí. Zahazujeme, jak komentář odjakživa sliboval. */
-    while (ob_get_level() > 0) @ob_end_clean();        // zahoď implicitní buffer PHP-FPM
+    @ini_set('display_errors', '0');                   // a notice must not break NDJSON
+    /* BEWARE: there used to be ob_end_flush() here, although the comment
+       said "discard". Flushing the implicit buffer sends what is in it —
+       and thereby commits the response with PHP's default headers. All
+       later header() calls in fw_start_output() and fw_cors() then fail
+       with "headers already sent", the response goes out as text/html
+       WITHOUT Access-Control-Allow-Origin and the browser reports a CORS
+       error. A single stray byte before fw_boot() is enough. We discard,
+       as the comment always promised. */
+    while (ob_get_level() > 0) @ob_end_clean();        // discard PHP-FPM's implicit buffer
     @ini_set('implicit_flush', '1');
-    ob_start();                                        // jediná úroveň: náš záchytný buffer
+    ob_start();                                        // a single level: our capture buffer
     register_shutdown_function('fw_shutdown');
-    /* CORS hlavičky nesouvisí s HTTP statusem, takže je můžeme poslat
-       hned — ať je klient dostane i tehdy, když se odpověď pokazí
-       později. fw_start_output() je pak jen zopakuje do stejné sady. */
+    /* CORS headers have nothing to do with the HTTP status, so we can send
+       them right away — so the client gets them even when the response
+       breaks later. fw_start_output() then only repeats them into the
+       same set. */
     fw_cors();
+    /* The user's language, sent by the client with every request. It only
+       chooses the text table; the project may override it after fw_boot(),
+       e.g. from the user's profile. */
+    if (in_has('fw_lang')) fw_lang(in_str('fw_lang', 16));
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {   // CORS preflight
         fw_cors();
         header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
@@ -318,7 +379,7 @@ function fw_shutdown(): void {
     global $FW_STARTED;
     $e = error_get_last();
     if ($e && in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
-        $msg = FW_DEBUG ? "{$e['message']} @ {$e['file']}:{$e['line']}" : 'Vnitřní chyba serveru';
+        $msg = FW_DEBUG ? "{$e['message']} @ {$e['file']}:{$e['line']}" : fw_t('Internal server error');
         if (!$FW_STARTED) { if (ob_get_level() > 0) ob_clean(); http_response_code(500); }
         send_answer(['op' => 'error', 'code' => 500, 'message' => $msg]);
     }

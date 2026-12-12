@@ -1,22 +1,23 @@
 <?php
-/* app.inc — pomocné funkce PROJEKTU, ne frameworku.
-   Framework záměrně neřeší šablony ani escapování do cílového kontextu. */
+/* app.inc — helper functions of the PROJECT, not the framework.
+   The framework deliberately handles neither templates nor escaping for
+   the target context. */
 
-/* Escapování do HTML. Jediné správné místo je až tady, na výstupu. */
-/* esc() bydlí v io.inc — escapuje se v obou vrstvách stejně a dvě
-   kopie téhož by se dřív nebo později rozešly. */
+/* Escaping into HTML. The only right place is here, on output.
+   esc() lives in io.inc — both layers escape the same way, and two
+   copies of the same thing would drift apart sooner or later. */
 
-/* Vyrenderuje .inc soubor do řetězce. Proměnné dostane jako lokální. */
+/* Renders an .inc file into a string. It gets the variables as locals. */
 function render(string $file, array $vars = []): string {
-    if (!is_file($file)) return '<p class="err">Chybí šablona ' . esc(basename($file)) . '</p>';
+    if (!is_file($file)) return '<p class="err">Missing template ' . esc(basename($file)) . '</p>';
     extract($vars, EXTR_SKIP);
     ob_start();
     require $file;
     return (string)ob_get_clean();
 }
 
-/* Příkazy progress baru. Sdílí je streamovací endpoint i push worker,
-   a jsou nezávislé na skinu — obě sady fragmentů používají stejná id. */
+/* Progress bar commands. Shared by the streaming endpoint and the push
+   worker, and independent of the skin — both fragment sets use the same ids. */
 
 function progress_cmds(int $pct): array {
     return [
@@ -31,6 +32,6 @@ function progress_done(string $btn, string $how): array {
         ['op' => 'class', 'sel' => '#pb', 'remove' => ['progress-bar-animated'], 'add' => ['bg-success']],
         ['op' => 'class', 'sel' => $btn, 'remove' => ['disabled']],
         ['op' => 'html',  'sel' => '#pb_note',
-         'content' => 'Hotovo v ' . esc(date('H:i:s')) . ' — doručeno ' . esc($how)],
+         'content' => 'Done at ' . esc(date('H:i:s')) . ' — delivered ' . esc($how)],
     ];
 }

@@ -1,67 +1,71 @@
 <?php
 /* =====================================================================
- *  Backend API — konfigurace
+ *  Backend API — configuration
  *
- *  Instalák z tohohle udělá config.inc.
+ *  The installer turns this into config.inc.
  *
- *  Tahle vrstva je JEDINÁ, která zná databázi a Redis. BFF ani frontend
- *  o nich nevědí — a proto se k nim nedostanou ani omylem. Není to
- *  formalita: kdyby heslo k databázi leželo i v konfiguraci BFF,
- *  prolomený BFF ho vydá, přesto že ho nikdy nepoužil.
+ *  This layer is the ONLY one that knows the database and Redis. Neither
+ *  the BFF nor the frontend knows about them — and so they cannot reach
+ *  them even by mistake. It is not a formality: if the database password
+ *  were also in the BFF configuration, a compromised BFF would give it
+ *  away even though it never used it.
  * ===================================================================== */
 
-/* ---- databáze -------------------------------------------------------
-   Runtime účet má mít JEN SELECT, INSERT, UPDATE, DELETE na tohle jedno
-   schéma. Žádné DDL — aplikace za provozu nemá co měnit strukturu.
-   Shellový instalák takový účet vytvoří sám. */
-define('DB_DSN',  'mysql:host=localhost;dbname=knihovna;charset=utf8mb4');
-define('DB_USER', 'knihovna');
+/* ---- database -------------------------------------------------------
+   The runtime account should have ONLY SELECT, INSERT, UPDATE, DELETE on
+   this one schema. No DDL — the app has no business changing the
+   structure while running. The shell installer creates such an account
+   itself. */
+define('DB_DSN',  'mysql:host=localhost;dbname=library;charset=utf8mb4');
+define('DB_USER', 'library');
 define('DB_PASS', '');
 
-/* ---- Redis (volitelné) ---------------------------------------------
-   Prázdný host = sezení a počítadla přihlášení jdou do MySQL. Funguje
-   to stejně, jen se o úklid musí postarat cronjobs/cleaner.php.
-   Redis si klíče maže sám podle TTL. Nastavený, ale nedostupný Redis
-   znamená 503 — API na MySQL za běhu nepřepíná, rozdělilo by sezení
-   do dvou úložišť (viz docs/10, Session). */
+/* ---- Redis (optional) ----------------------------------------------
+   An empty host = sessions and login counters go to MySQL. It works
+   the same, only cronjobs/cleaner.php has to take care of cleanup.
+   Redis expires keys itself by TTL. A configured but unavailable Redis
+   means 503 — the API does not switch to MySQL at runtime, it would
+   split sessions into two stores (see docs/10, Session). */
 define('REDIS_HOST',   '');          // '127.0.0.1'
 define('REDIS_PORT',   6379);
 define('REDIS_PREFIX', 'lib.');
 
-/* ---- sezení ---------------------------------------------------------
-   Životnost se posouvá při každém použití, měří se tedy od poslední
-   činnosti, ne od přihlášení. */
+/* ---- session --------------------------------------------------------
+   The lifetime moves forward on every use, so it is measured from the
+   last activity, not from the login. */
 define('SESSION_TTL', 3600);
 
-/* ---- ochrana přihlašování ------------------------------------------
-   Hlavní důvod není uhádnuté heslo, ale cena ověření: bcrypt trvá kolem
-   150 ms, přičtení v Redisu 0,07 ms. Bez škrtiče stačí šest útočníků
-   k vytížení jádra. Dva klíče: adresa celkem (PER_IP) a adresa na jedno
-   jméno (PER_USER). Podle jména samotného ne — šlo by zamknout účet
-   právoplatnému uživateli z jakékoli adresy. */
+/* ---- login protection ----------------------------------------------
+   The main reason is not a guessed password but the cost of
+   verification: bcrypt takes about 150 ms, an increment in Redis
+   0.07 ms. Without the throttle six attackers are enough to saturate a
+   core. Two keys: the address in total (PER_IP) and the address on one
+   name (PER_USER). Not by name alone — that would let anyone lock the
+   rightful user out from any address. */
 define('LOGIN_FAIL_WINDOW',   900);
 define('LOGIN_FAIL_PER_IP',    20);
 define('LOGIN_FAIL_PER_USER',   5);
 
-/* ---- adresa BFF -----------------------------------------------------
-   Jen kvůli CORS: prohlížeč volá tohle API z jiného jména, takže pošle
-   preflight. Pouští se sem VÝHRADNĚ tahle jedna adresa, nikdy '*' —
-   z cizí stránky nemá tohle API co volat. */
-define('BFF_URL', 'https://backend.mojedomena.cz');
+/* ---- BFF address ----------------------------------------------------
+   Only for CORS: the browser calls this API from a different name, so
+   it sends a preflight. ONLY this one address is allowed, never '*' —
+   a foreign page has no business calling this API. */
+define('BFF_URL', 'https://backend.example.com');
 
-/* ---- odkud smí přijít IP klienta ---------------------------------
-   BFF posílá při přihlášení IP klienta (client_ip), aby škrtič počítal
-   pokusy podle klienta, ne podle BFF. Věří se jí jen od BFF. Běží-li BFF
-   na stejném stroji, pozná se sám (loopback, vlastní adresa serveru)
-   a tohle zůstane zakomentované. Jinak sem patří adresa, ze které BFF
-   volá — ne jeho jméno, ale IP, kterou tu uvidíš v REMOTE_ADDR. */
+/* ---- where the client IP may come from ----------------------------
+   At login the BFF sends the client's IP (client_ip), so the throttle
+   counts attempts per client, not per BFF. It is trusted only from the
+   BFF. If the BFF runs on the same machine, it is recognised by itself
+   (loopback, the server's own address) and this stays commented out.
+   Otherwise put here the address the BFF calls from — not its name, but
+   the IP you see here in REMOTE_ADDR. */
 // define('BFF_IPS', '10.0.0.5');
 
-/* ---- příznak nebezpečné instalace ---------------------------------
-   Nastaví instalák, když zjistí, že vrstvy nejsou oddělené. Aplikace
-   pak svítí červeným odznakem. Nevypínej to ručně — tím ten problém
-   nezmizí, jen ta informace o něm. */
+/* ---- unsafe installation flag -------------------------------------
+   Set by the installer when it finds the layers are not separated. The
+   app then shows a red badge. Do not turn it off by hand — that does
+   not make the problem go away, only the information about it. */
 define('UNSAFE_DEMO', true);
 
-/* Na produkci false. S true prozradí chybová hláška cesty na disk. */
+/* false in production. With true an error message reveals paths on disk. */
 define('FW_DEBUG', true);

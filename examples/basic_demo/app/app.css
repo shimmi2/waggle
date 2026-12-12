@@ -35,7 +35,7 @@ table.kv th, table.kv td { border: 1px solid #d0d7de; padding: 6px 12px; text-al
 table.kv th { background: #f6f8fa; }
 code { background: #eff1f3; padding: 1px 5px; border-radius: 4px; }
 
-/* --- progress bar a posuvníky (demo stránky) ------------------------ */
+/* --- progress bar and sliders (demo pages) ------------------------- */
 .progress   { background:#e6e9ec; border-radius:6px; height:26px; overflow:hidden; margin:12px 0 6px; }
 .progress-bar { background:#1f6feb; color:#fff; height:100%; width:0;
                 display:flex; align-items:center; justify-content:center;

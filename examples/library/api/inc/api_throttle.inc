@@ -1,45 +1,47 @@
 <?php
 /* =====================================================================
- *  api_throttle.inc — omezení pokusů o přihlášení
+ *  api_throttle.inc — limiting login attempts
  *
- *  Hlavní důvod, proč to tu je, není uhádnuté heslo. Je to CENA
- *  OVĚŘENÍ: password_verify() s bcryptem trvá na běžném stroji kolem
- *  150 ms, kdežto přičtení v Redisu 0,07 ms. Šest útočníků paralelně
- *  vytíží jádro, aniž by cokoli uhodli. Škrtič chrání server před
- *  náklady jeho vlastního hashování.
+ *  The main reason it is here is not a guessed password. It is the COST
+ *  OF VERIFICATION: password_verify() with bcrypt takes about 150 ms on
+ *  an ordinary machine, while an increment in Redis takes 0.07 ms. Six
+ *  attackers in parallel saturate a core without guessing anything. The
+ *  throttle protects the server from the cost of its own hashing.
  *
- *  Proto se volá PŘED hledáním uživatele, ne až před ověřením hesla —
- *  zahlcení se tak nedotkne ani databáze.
+ *  That is why it is called BEFORE looking up the user, not just before
+ *  verifying the password — flooding thus does not even touch the
+ *  database.
  *
- *  Dva klíče zvlášť:
- *    ip:1.2.3.4         Kolik zkouší jedna adresa, na jakákoli jména.
- *                       Vyšší limit: za jednou adresou sedí celá
- *                       firemní síť i celý mobilní operátor.
- *    ipuser:1.2.3.4|jm  Kolik zkouší jedna adresa na jedno jméno.
- *                       Podle jména SAMOTNÉHO to být nesmí — útočník
- *                       by pětkrát selhal na 'admin' z čehokoli a zamkl
- *                       ho právoplatnému uživateli, donekonečna. Takhle
- *                       si zamkne jen svou dvojici; admin z jiné adresy
- *                       se přihlásí.
+ *  Two separate keys:
+ *    ip:1.2.3.4         How much one address tries, on any names.
+ *                       A higher limit: a whole company network or a
+ *                       whole mobile operator sits behind one address.
+ *    ipuser:1.2.3.4|nm  How much one address tries on one name.
+ *                       It must not be by the name ALONE — an attacker
+ *                       would fail five times on 'admin' from anywhere
+ *                       and lock the rightful user out, forever. This
+ *                       way they only lock their own pair; admin from
+ *                       another address logs in.
  *
- *  Účet se proto NIKDY nezamyká natrvalo, jen se odmítá v okně. Po něm
- *  je to samo zpátky, bez zásahu správce.
+ *  So an account is NEVER locked permanently, only refused within a
+ *  window. After it, it is back by itself, without the admin.
  * ===================================================================== */
 
-/* IP klienta, ne BFF.
+/* The client's IP, not the BFF's.
 
-   Ve třívrstvém nasazení volá tohle API jen BFF, takže REMOTE_ADDR je
-   vždy adresa BFF. Klíč ip: by pak byl jeden pro všechny: dvacet
-   neúspěchů na libovolná jména a každé přihlášení kohokoli vrací 429,
-   donekonečna a bez účtu. BFF proto posílá IP klienta parametrem
-   client_ip vedle jména a hesla.
+   In a three-tier deployment only the BFF calls this API, so REMOTE_ADDR
+   is always the BFF's address. The ip: key would then be one for
+   everybody: twenty failures on any names and every login of anyone
+   returns 429, forever and without an account. So the BFF sends the
+   client's IP in the client_ip parameter next to the name and password.
 
-   Parametr se bere JEN od BFF. Kdo na API dosáhne přímo (instalace pod
-   jednou doménou), by si ho jinak nastavil sám a škrtiči utekl. BFF se
-   pozná podle adresy: na stejném stroji je to loopback nebo vlastní
-   adresa serveru, jinak to, co je v BFF_IPS. Od kohokoli jiného platí
-   REMOTE_ADDR. */
-function klient_ip(): string {
+   The parameter is accepted ONLY from the BFF. Whoever reaches the API
+   directly (an installation under one domain) would otherwise set it
+   themselves and escape the throttle. The BFF is recognised by its
+   address: on the same machine it is loopback or the server's own
+   address, otherwise whatever is in BFF_IPS. From anyone else
+   REMOTE_ADDR applies. */
+function client_ip(): string {
     $remote = (string)($_SERVER['REMOTE_ADDR'] ?? '');
     $bff = (defined('BFF_IPS') && BFF_IPS !== '')
          ? array_map('trim', explode(',', BFF_IPS))
@@ -52,16 +54,16 @@ function klient_ip(): string {
 }
 
 function throttle_keys(string $login): array {
-    /* Dvojice se hashuje: IPv6 (45 znaků) a jméno (64) by se do lf_key
-       VARCHAR(64) nevešly a useknuté klíče by se pomíchaly. */
-    $ip = klient_ip();
+    /* The pair is hashed: IPv6 (45 characters) and a name (64) would not
+       fit into lf_key VARCHAR(64), and truncated keys would mix up. */
+    $ip = client_ip();
     return ['ip:' . $ip,
             'ipuser:' . substr(hash('sha256', $ip . '|' . mb_strtolower($login)), 0, 40)];
 }
 
 function throttle_check(string $login): void {
     [$kip, $kuser] = throttle_keys($login);
-    $limity = ['ip' => (int)LOGIN_FAIL_PER_IP, 'user' => (int)LOGIN_FAIL_PER_USER];
+    $limits = ['ip' => (int)LOGIN_FAIL_PER_IP, 'user' => (int)LOGIN_FAIL_PER_USER];
 
     if ($r = redis()) {
         $a = (int)$r->get(REDIS_PREFIX . 'fail.' . $kip);
@@ -72,27 +74,29 @@ function throttle_check(string $login): void {
         $b = (int)q_val("SELECT COUNT(*) FROM login_fails WHERE lf_key=? AND lf_when > NOW() - INTERVAL ? SECOND",
                         [$kuser, (int)LOGIN_FAIL_WINDOW]);
     }
-    if ($a >= $limity['ip'] || $b >= $limity['user'])
-        api_error(429, 'Příliš mnoho pokusů o přihlášení. Zkuste to za chvíli.');
+    if ($a >= $limits['ip'] || $b >= $limits['user'])
+        api_error(429, 'Too many login attempts. Please try again shortly.');
 }
 
 function throttle_fail(string $login): void {
     [$kip, $kuser] = throttle_keys($login);
 
     if ($r = redis()) {
-        /* INCR je atomický, takže žádné závody. EXPIRE se nastavuje jen
-           při prvním přičtení — jinak by okno šlo posouvat do nekonečna
-           a útočník by se z něj nikdy nedostal, což je zbytečně kruté. */
+        /* INCR is atomic, so no races. EXPIRE is set only on the first
+           increment — otherwise the window could be pushed forward forever
+           and the attacker would never get out of it, which is needlessly
+           cruel. */
         foreach ([$kip, $kuser] as $k)
             if ($r->incr(REDIS_PREFIX . 'fail.' . $k) === 1)
                 $r->expire(REDIS_PREFIX . 'fail.' . $k, (int)LOGIN_FAIL_WINDOW);
         return;
     }
 
-    /* U MySQL varianty je tohle důležité: jakmile je klíč za limitem,
-       PŘESTANEME vkládat. Bez toho je každý neúspěšný pokus zápis na
-       disk a útočník tě tím škrtičem udusí — ochrana by se stala
-       zesilovačem. Takhle je počet zápisů zastropovaný. */
+    /* For the MySQL variant this matters: once a key is over the limit,
+       we STOP inserting. Without that every failed attempt is a disk
+       write and the attacker chokes you with the throttle — the
+       protection would become an amplifier. This way the number of
+       writes is capped. */
     foreach ([$kip => (int)LOGIN_FAIL_PER_IP, $kuser => (int)LOGIN_FAIL_PER_USER] as $k => $limit) {
         $n = (int)q_val("SELECT COUNT(*) FROM login_fails WHERE lf_key=? AND lf_when > NOW() - INTERVAL ? SECOND",
                         [$k, (int)LOGIN_FAIL_WINDOW]);

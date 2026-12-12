@@ -1,67 +1,71 @@
 # =====================================================================
-#  nchan pro framework
+#  nchan for the framework
 #
-#  Instalace:
+#  Installation:
 #      apt install libnginx-mod-nchan
 #      cp nginx-nchan.conf.example /etc/nginx/sites-available/fw-nchan
 #      ln -s ../sites-available/fw-nchan /etc/nginx/sites-enabled/
 #      nginx -t && systemctl reload nginx
 #
-#  POZOR při ručním testování: nchan_subscriber eventsource vyžaduje
-#  hlavičku Accept: text/event-stream. Bez ní vrátí 403, i když je
-#  všechno v pořádku — prohlížeč ji posílá sám, curl ne:
+#  BEWARE when testing by hand: nchan_subscriber eventsource requires the
+#  header Accept: text/event-stream. Without it it returns 403 even when
+#  everything is fine — the browser sends it by itself, curl does not:
 #      curl -N -H "Accept: text/event-stream" \
-#           "https://www.priklad.cz:8443/nchan/sub?token=…"
+#           "https://www.example.com:8443/nchan/sub?token=…"
 #
-#  Apache zůstává beze změny. nginx drží jen SSE spojení; PHP do něj
-#  krátkým POSTem publikuje a končí. Žádný trvale běžící PHP proces,
-#  žádný obsazený Apache worker, žádný buffering.
+#  Apache stays unchanged. nginx only holds the SSE connections; PHP
+#  publishes into it with a short POST and ends. No permanently running
+#  PHP process, no occupied Apache worker, no buffering.
 # =====================================================================
 
 
-# Zóna pro limit_conn patří do http {} bloku, ne sem:
+# The limit_conn zone belongs in the http {} block, not here:
 #     limit_conn_zone $binary_remote_addr zone=nchan_ip:10m;
 #
 # ---------------------------------------------------------------------
-#  1) ODBĚRATELÉ — veřejně, povinně přes TLS.
+#  1) SUBSCRIBERS — public, TLS is mandatory.
 #
-#  Aplikace běží na https://. EventSource na http://…:8443 by prohlížeč
-#  zablokoval jako mixed content, bez varování a bez milosti.
-#  Proto tady musí být certifikát, klidně ten samý co má Apache.
+#  The app runs on https://. The browser would block EventSource on
+#  http://…:8443 as mixed content, without warning and without mercy.
+#  So a certificate must be here, the same one Apache has is fine.
 # ---------------------------------------------------------------------
 server {
     listen              8443 ssl;
     listen         [::]:8443 ssl;
     http2               on;
-    server_name         www.priklad.cz priklad.cz;
+    server_name         www.example.com example.com;
 
-    ssl_certificate     /etc/letsencrypt/live/priklad.cz/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/priklad.cz/privkey.pem;
+    ssl_certificate     /etc/letsencrypt/live/example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem;
 
     access_log          /var/log/nginx/fw-nchan.access.log;
 
     location /nchan/sub {
         nchan_subscriber                eventsource;
-        nchan_channel_id                $arg_token;   # prázdný token -> nchan vrátí 403
-        nchan_subscriber_first_message  newest;       # při připojení nelít historii
+        nchan_channel_id                $arg_token;   # empty token -> nchan returns 403
+        nchan_subscriber_first_message  newest;       # do not pour history on connect
 
-        # Odběrem se NESMÍ dát kanál založit. Bez tohohle si kdokoli
-        # vymyslí libovolný token, nchan mu kanál vyrobí a drží ho
-        # v paměti — je to DoS na paměť za cenu jednoho requestu.
-        nchan_subscribe_existing_channels_only on;
+        # There used to be nchan_subscribe_existing_channels_only on here,
+        # so that subscribing could not create channels. DO NOT ENABLE:
+        # nchan removes a channel without subscribers after
+        # nchan_message_timeout, so a sleeping laptop gets 403 on return —
+        # and after a 403 EventSource never tries again. Push then stays
+        # silent until the page is reloaded. limit_conn below guards memory.
 
-        # A strop na počet spojení z jedné adresy. EventSource drží
-        # spojení otevřené, takže bez limitu stačí pár set záložek.
+        # A cap on connections from one address. EventSource keeps the
+        # connection open, so without a limit a few hundred tabs suffice.
         limit_conn  nchan_ip 20;
 
-        # CORS řeší nchan sám a odráží Origin požadavku — proto tu
-        # NESMÍ být žádné add_header Access-Control-*. Vznikly by dvě
-        # hlavičky, prohlížeč je spojí čárkou a spojení zablokuje
-        # s hláškou "'Access-Control-Allow-Origin' neodpovídá".
+        # nchan handles CORS itself and reflects the request's Origin —
+        # that is why there MUST NOT be any add_header Access-Control-*
+        # here. Two headers would arise, the browser joins them with a
+        # comma and blocks the connection with "'Access-Control-Allow-Origin'
+        # does not match".
         #
-        # Omezit na konkrétní origin jde takto (jen JEDNA hodnota,
-        # takže buď s www, nebo bez — proto radši necháváme odraz):
-        #   nchan_access_control_allow_origin "https://priklad.cz";
+        # Restricting to a specific origin works like this (only ONE
+        # value, so either with www or without — that is why we keep
+        # reflecting):
+        #   nchan_access_control_allow_origin "https://example.com";
     }
 
     location / { return 404; }
@@ -69,21 +73,22 @@ server {
 
 
 # ---------------------------------------------------------------------
-#  1b) VÍC DOMÉN = VÍC SERVER BLOKŮ
+#  1b) MORE DOMAINS = MORE SERVER BLOCKS
 #
-#  Víc certifikátů v jednom bloku nejde. Několik direktiv
-#  ssl_certificate vedle sebe je jen pro několik typů klíče (RSA
-#  + ECDSA) k témuž jménu, ne pro různé domény. Na různé domény je od
-#  toho SNI a to v nginxu znamená samostatný server blok se svým
-#  server_name a svým certifikátem.
+#  Several certificates in one block do not work. Several
+#  ssl_certificate directives side by side are only for several key
+#  types (RSA + ECDSA) for the same name, not for different domains.
+#  Different domains are what SNI is for, and in nginx that means a
+#  separate server block with its own server_name and certificate.
 #
-#  Aplikace odvozuje URL odběru z hostu, na kterém běží (stream.inc,
-#  funkce stream_sub_url). Když tedy frontend jede na dvou doménách,
-#  musí nchan umět obě — jinak prohlížeč spojení odmítne na certifikátu
-#  a v konzoli není nic než neúspěšný EventSource.
+#  The app derives the subscription URL from the host it runs on
+#  (stream.inc, function stream_sub_url). So when the frontend runs on
+#  two domains, nchan must serve both — otherwise the browser rejects
+#  the connection on the certificate and the console shows nothing but
+#  a failed EventSource.
 #
-#  Tělo se neduplikuje: location patří do snippetu, který oba bloky
-#  includují.
+#  The body is not duplicated: the location goes into a snippet both
+#  blocks include.
 #
 #      # /etc/nginx/snippets/fw-nchan-sub.conf
 #      location /nchan/sub {
@@ -93,13 +98,13 @@ server {
 #      }
 #      location / { return 404; }
 #
-#  a v obou server blocích pak jen:
+#  and in both server blocks just:
 #
 #      include snippets/fw-nchan-sub.conf;
 #
-#  Jeden wildcard certifikát často pokryje víc projektů naráz, takže
-#  bloků nemusí být tolik, kolik je domén — ověř si, co certifikát
-#  doopravdy obsahuje:
+#  One wildcard certificate often covers several projects at once, so
+#  there need not be as many blocks as domains — check what the
+#  certificate really contains:
 #
 #      openssl x509 -in fullchain.pem -noout -ext subjectAltName
 # ---------------------------------------------------------------------
@@ -107,24 +112,24 @@ server {
 #     listen              8443 ssl;
 #     listen         [::]:8443 ssl;
 #     http2               on;
-#     server_name         *.priklad.cz priklad.cz;
+#     server_name         *.example.com example.com;
 #
-#     ssl_certificate     /etc/letsencrypt/live/priklad.cz/fullchain.pem;
-#     ssl_certificate_key /etc/letsencrypt/live/priklad.cz/privkey.pem;
+#     ssl_certificate     /etc/letsencrypt/live/example.com/fullchain.pem;
+#     ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem;
 #
 #     include snippets/fw-nchan-sub.conf;
 # }
 
 
 # ---------------------------------------------------------------------
-#  2) PUBLIKACE — jen z localhostu, bez TLS.
+#  2) PUBLISHING — from localhost only, without TLS.
 #
-#  Tohle je nejcitlivější místo celého návrhu. Kdo může publikovat,
-#  ten může poslat libovolný příkaz do cizího prohlížeče. Proto
-#  poslech pouze na 127.0.0.1 a navíc explicitní allow/deny.
+#  This is the most sensitive spot of the whole design. Whoever can
+#  publish can send any command into a foreign browser. Hence listening
+#  only on 127.0.0.1 plus an explicit allow/deny.
 #
-#  Bez TLS schválně: spojení nikdy neopustí stroj, a PHP tak nemusí
-#  ověřovat certifikát.
+#  Deliberately without TLS: the connection never leaves the machine,
+#  so PHP need not verify a certificate.
 # ---------------------------------------------------------------------
 server {
     listen      127.0.0.1:8081;
@@ -134,11 +139,15 @@ server {
         allow 127.0.0.1;
         deny  all;
 
+        # The default is 1 MB. A whole screen of html need not fit;
+        # publishing then ends with 413 and nothing reaches the browser.
+        client_max_body_size        4m;
+
         nchan_publisher             http;
         nchan_channel_id            $arg_token;
 
-        # Krátká paměť kanálu: klient, který se na chvíli odpojí,
-        # si po návratu vyzvedne, co mu uteklo (Last-Event-ID).
+        # Short channel memory: a client that disconnects for a moment
+        # picks up what it missed when it returns (Last-Event-ID).
         nchan_message_buffer_length 32;
         nchan_message_timeout       5m;
     }

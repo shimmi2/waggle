@@ -1,28 +1,29 @@
 #!/bin/bash
 # =====================================================================
-#  install.sh — nasazení knihovny do tří oddělených domén
+#  install.sh — deploying the library to three separate domains
 #
-#  Tohle je ta vážná cesta. Proti webovému instaláku:
+#  This is the serious route. Compared with the web installer it:
 #
-#    * rozkopíruje kód do TŘÍ docrootů, takže vrstvy jsou doopravdy
-#      oddělené a backendové API není dosažitelné z internetu;
-#    * vytvoří runtime účet databáze, který smí JEN čtení a zápis dat —
-#      žádné DDL, protože aplikace za provozu nemá co měnit strukturu;
-#    * zhasne příznak nebezpečné instalace;
-#    * vypíše direktivy pro Apache i nginx s doplněnými cestami;
-#    * z principu ho nelze spustit z hostingu, protože je to shell.
+#    * copies the code into THREE docroots, so the layers are really
+#      separated and the backend API is not reachable from the internet;
+#    * creates a runtime database account that may ONLY read and write
+#      data — no DDL, because the running app has no business changing
+#      the structure;
+#    * turns off the unsafe-installation flag;
+#    * prints directives for Apache and nginx with the paths filled in;
+#    * by design cannot be run from web hosting, because it is shell.
 #
-#  Přístupové údaje pro vytvoření schématu se NIKAM nezapisují. Do
-#  konfigurace se dostane jen ten runtime účet.
+#  The credentials used to create the schema are written NOWHERE. Only
+#  the runtime account gets into the configuration.
 #
-#  Použití:
-#    ./install.sh --conf=nasazeni.conf
+#  Usage:
+#    ./install.sh --conf=deploy.conf
 #    ./install.sh --app-dir=… --bff-dir=… --api-dir=… \
 #                 --app-url=… --bff-url=… --api-url=… \
 #                 --db-name=… --prov-user=root [--prov-pass=…] \
-#                 --admin-login=admin [--profil=mestska] [--force]
+#                 --admin-login=admin [--profile=city|small] [--force]
 #
-#  Soubor --conf je obyčejný shell: APP_DIR=..., BFF_URL=... a tak dál.
+#  The --conf file is plain shell: APP_DIR=..., BFF_URL=... and so on.
 # =====================================================================
 
 set -u
@@ -30,11 +31,11 @@ SRC="$(cd "$(dirname "$0")" && pwd)"
 
 APP_DIR=; BFF_DIR=; API_DIR=
 APP_URL=; BFF_URL=; API_URL=
-DB_HOST=localhost; DB_NAME=knihovna; DB_RUNTIME_USER=knihovna; DB_RUNTIME_PASS=
+DB_HOST=localhost; DB_NAME=library; DB_RUNTIME_USER=library; DB_RUNTIME_PASS=
 PROV_USER=root; PROV_PASS=
 ADMIN_LOGIN=admin; ADMIN_PASS=
-REDIS_HOST=; CACHE_DIR=/dev/shm/knihovna-sessions
-PROFIL=mestska; FORCE=0
+REDIS_HOST=; CACHE_DIR=/dev/shm/library-sessions
+PROFILE=city; FORCE=0
 
 for a in "$@"; do
   case "$a" in
@@ -52,95 +53,96 @@ for a in "$@"; do
     --admin-login=*) ADMIN_LOGIN="${a#*=}" ;;
     --redis-host=*)  REDIS_HOST="${a#*=}" ;;
     --cache-dir=*)   CACHE_DIR="${a#*=}" ;;
-    --profil=*)      PROFIL="${a#*=}" ;;
+    --profile=*)     PROFILE="${a#*=}" ;;
     --force)         FORCE=1 ;;
-    -h|--help)       sed -n '2,30p' "$0"; exit 0 ;;
-    *) echo "neznámý přepínač: $a" >&2; exit 2 ;;
+    -h|--help)       sed -n '2,31p' "$0"; exit 0 ;;
+    *) echo "unknown option: $a" >&2; exit 2 ;;
   esac
 done
 
-zle() { echo "  !! $*" >&2; exit 1; }
-rek() { echo "  $*"; }
+die() { echo "  !! $*" >&2; exit 1; }
+say() { echo "  $*"; }
 
-# ---- kontroly ------------------------------------------------------
+# ---- checks --------------------------------------------------------
 for v in APP_DIR BFF_DIR API_DIR APP_URL BFF_URL API_URL; do
-  [ -n "${!v}" ] || zle "chybí --$(echo "$v" | tr 'A-Z_' 'a-z-')"
+  [ -n "${!v}" ] || die "missing --$(echo "$v" | tr 'A-Z_' 'a-z-')"
 done
-[[ "$DB_NAME" =~ ^[A-Za-z0-9_]+$ ]] || zle "jméno databáze smí být jen písmena, číslice a podtržítko"
-command -v php   >/dev/null || zle "php v PATH není"
-command -v mysql >/dev/null || zle "mysql v PATH není"
-php -r 'exit(PHP_VERSION_ID >= 80100 ? 0 : 1);' || zle "je potřeba PHP 8.1 nebo novější"
-php -m | grep -qx pdo_mysql || zle "chybí rozšíření pdo_mysql"
-php -m | grep -qx curl      || zle "chybí rozšíření curl (BFF s ním volá API)"
+[[ "$DB_NAME" =~ ^[A-Za-z0-9_]+$ ]] || die "the database name may contain only letters, digits and underscore"
+command -v php   >/dev/null || die "php is not in PATH"
+command -v mysql >/dev/null || die "mysql is not in PATH"
+php -r 'exit(PHP_VERSION_ID >= 80100 ? 0 : 1);' || die "PHP 8.1 or newer is required"
+php -m | grep -qx pdo_mysql || die "the pdo_mysql extension is missing"
+php -m | grep -qx curl      || die "the curl extension is missing (the BFF calls the API with it)"
 
-# Tři různé cesty jsou celý smysl téhle varianty.
+# Three different paths are the whole point of this variant.
 if [ "$APP_DIR" = "$BFF_DIR" ] || [ "$BFF_DIR" = "$API_DIR" ] || [ "$APP_DIR" = "$API_DIR" ]; then
-  zle "dva cíle ukazují na tentýž adresář — pak nejsou vrstvy oddělené a na to je install.php"
+  die "two targets point to the same directory — then the layers are not separated, and install.php is for that"
 fi
 for d in "$APP_DIR" "$BFF_DIR" "$API_DIR"; do
-  [ -d "$d" ] || zle "adresář neexistuje: $d"
+  [ -d "$d" ] || die "directory does not exist: $d"
   if [ -n "$(ls -A "$d" 2>/dev/null)" ] && [ "$FORCE" = 0 ]; then
-    zle "adresář není prázdný: $d (přepiš přes --force, ale koukni, co v něm je)"
+    die "directory is not empty: $d (overwrite with --force, but look at what is in it)"
   fi
 done
 
-# ---- hesla ---------------------------------------------------------
-if [ -z "$PROV_PASS" ]; then read -r -s -p "  heslo účtu $PROV_USER (pro vytvoření schématu): " PROV_PASS; echo; fi
+# ---- passwords -----------------------------------------------------
+if [ -z "$PROV_PASS" ]; then read -r -s -p "  password of account $PROV_USER (to create the schema): " PROV_PASS; echo; fi
 if [ -z "$ADMIN_PASS" ]; then
-  read -r -s -p "  heslo správce ${ADMIN_LOGIN} (min. 8 znaků): " ADMIN_PASS; echo
-  [ "${#ADMIN_PASS}" -ge 8 ] || zle "heslo správce je krátké"
+  read -r -s -p "  password of admin ${ADMIN_LOGIN} (min. 8 characters): " ADMIN_PASS; echo
+  [ "${#ADMIN_PASS}" -ge 8 ] || die "the admin password is too short"
 fi
-# Runtime heslo si vyrobíme sami. Uživatel ho nikdy nemusí vidět ani znát.
+# We make the runtime password ourselves. The user never needs to see or know it.
 [ -n "$DB_RUNTIME_PASS" ] || DB_RUNTIME_PASS="$(php -r 'echo bin2hex(random_bytes(18));')"
 
 MY="mysql -h $DB_HOST -u $PROV_USER -p$PROV_PASS"
-$MY -e "SELECT 1" >/dev/null 2>&1 || zle "k databázi se s těmi údaji nepřipojím"
+$MY -e "SELECT 1" >/dev/null 2>&1 || die "cannot connect to the database with those credentials"
 
 echo
-rek "=== 1/6 databáze ==="
-$MY -e "CREATE DATABASE IF NOT EXISTS \`$DB_NAME\` CHARACTER SET utf8mb4" || zle "databázi nejde vytvořit"
+say "=== 1/6 database ==="
+$MY -e "CREATE DATABASE IF NOT EXISTS \`$DB_NAME\` CHARACTER SET utf8mb4" || die "cannot create the database"
 for f in 01-schema 02-catalog 03-books 04-users; do
-  $MY "$DB_NAME" < "$SRC/sql/$f.sql" || zle "$f.sql se nenačetl"
-  rek "$f.sql"
+  $MY "$DB_NAME" < "$SRC/sql/$f.sql" || die "$f.sql failed to load"
+  say "$f.sql"
 done
 
-rek "=== 2/6 runtime účet (bez DDL) ==="
+say "=== 2/6 runtime account (no DDL) ==="
 $MY -e "
 CREATE USER IF NOT EXISTS '$DB_RUNTIME_USER'@'localhost' IDENTIFIED BY '$DB_RUNTIME_PASS';
 ALTER USER '$DB_RUNTIME_USER'@'localhost' IDENTIFIED BY '$DB_RUNTIME_PASS';
 REVOKE ALL PRIVILEGES, GRANT OPTION FROM '$DB_RUNTIME_USER'@'localhost';
 GRANT SELECT, INSERT, UPDATE, DELETE ON \`$DB_NAME\`.* TO '$DB_RUNTIME_USER'@'localhost';
-FLUSH PRIVILEGES;" || zle "runtime účet nejde vytvořit"
-rek "$DB_RUNTIME_USER@localhost smí jen SELECT/INSERT/UPDATE/DELETE na $DB_NAME"
+FLUSH PRIVILEGES;" || die "cannot create the runtime account"
+say "$DB_RUNTIME_USER@localhost may only SELECT/INSERT/UPDATE/DELETE on $DB_NAME"
 
-rek "=== 3/6 správce a ukázková data ==="
+say "=== 3/6 admin and sample data ==="
 php -r '
 $db = new PDO("mysql:host=".$argv[1].";dbname=".$argv[2].";charset=utf8mb4", $argv[3], $argv[4],
               [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $db->prepare("INSERT INTO users (us_login,us_password,us_name,us_acl) VALUES (?,?,?,?)")
-   ->execute([$argv[5], password_hash($argv[6], PASSWORD_DEFAULT), "Správce",
-              "rent_books,see_all_rentals,see_statistics,manage_books,manage_users"]);
-' "$DB_HOST" "$DB_NAME" "$PROV_USER" "$PROV_PASS" "$ADMIN_LOGIN" "$ADMIN_PASS" || zle "správce se nezaložil"
-rek "správce $ADMIN_LOGIN"
+   ->execute([$argv[5], password_hash($argv[6], PASSWORD_DEFAULT), "Administrator",
+              "rent_books,see_all_rentals,see_statistics,manage_books,manage_users,use_agent"]);
+' "$DB_HOST" "$DB_NAME" "$PROV_USER" "$PROV_PASS" "$ADMIN_LOGIN" "$ADMIN_PASS" || die "the admin was not created"
+say "admin $ADMIN_LOGIN"
 
-if [ "$PROFIL" = "mestska" ]; then DNY=3650; KUSU=6; CTEN=400; else DNY=730; KUSU=1; CTEN=40; fi
+if [ "$PROFILE" = "city" ]; then DAYS=3650; COPIES=6; READERS=400; else DAYS=730; COPIES=1; READERS=40; fi
 php "$SRC/sql/gen-rentals.php" --dsn="mysql:host=$DB_HOST;dbname=$DB_NAME" \
-    --user="$PROV_USER" --pass="$PROV_PASS" --days=$DNY --copies=$KUSU --readers=$CTEN \
-    || zle "ukázková data se nevygenerovala"
+    --user="$PROV_USER" --pass="$PROV_PASS" --days=$DAYS --copies=$COPIES --readers=$READERS \
+    || die "the sample data were not generated"
 
-rek "=== 4/6 kód do tří adresářů ==="
-# Vzorové konfigurace se do nasazení nekopírují. Tajné v nich nic není,
-# ale je to zbytečná nápověda o struktuře a po instalaci k ničemu.
+say "=== 4/6 code into three directories ==="
+# Sample configurations are not copied into the deployment. Nothing in
+# them is secret, but they are a needless hint about the structure and
+# useless after installation.
 cp -r "$SRC/api/." "$API_DIR/" && rm -f "$API_DIR/config.inc" "$API_DIR/config.example.inc"
 cp -r "$SRC/bff/." "$BFF_DIR/" && rm -f "$BFF_DIR/config.inc" "$BFF_DIR/config.example.inc"
 cp -r "$SRC/app/." "$APP_DIR/" && rm -f "$APP_DIR/config.js" "$APP_DIR/config.example.js"
 mkdir -p "$API_DIR/../cronjobs" 2>/dev/null
 cp "$SRC/cronjobs/cleaner.php" "$API_DIR/../cronjobs/" 2>/dev/null \
-  && rek "cleaner.php vedle API (mimo docroot)" \
+  && say "cleaner.php next to the API (outside the docroot)" \
   || cp "$SRC/cronjobs/cleaner.php" "$API_DIR/cleaner.php"
-rek "api → $API_DIR"; rek "bff → $BFF_DIR"; rek "app → $APP_DIR"
+say "api → $API_DIR"; say "bff → $BFF_DIR"; say "app → $APP_DIR"
 
-rek "=== 5/6 konfigurace ==="
+say "=== 5/6 configuration ==="
 php -r '
 [$_, $sab, $cil, $json] = $argv;
 $t = file_get_contents($sab);
@@ -162,39 +164,40 @@ foreach (json_decode($json, true) as $k => $v)
 file_put_contents($cil, $t);
 ' "$SRC/bff/config.example.inc" "$BFF_DIR/config.inc" "$(php -r '
 echo json_encode(["API_URL"=>rtrim($argv[1],"/"),"FRONTEND_URL"=>rtrim($argv[2],"/"),
- "BFF_CACHE_DIR"=>$argv[3],"UNSAFE_DEMO"=>false,"FW_DEBUG"=>false]);' "$API_URL" "$APP_URL" "$CACHE_DIR")"
+ "BFF_CACHE_DIR"=>$argv[3],"PUSH_SECRET"=>bin2hex(random_bytes(32)),"UNSAFE_DEMO"=>false,"FW_DEBUG"=>false]);' "$API_URL" "$APP_URL" "$CACHE_DIR")"
 
 printf "window.LIB_BFF_URL = '%s/';\n" "$(echo "$BFF_URL" | sed 's:/*$::')" > "$APP_DIR/config.js"
 chmod 640 "$API_DIR/config.inc" "$BFF_DIR/config.inc"
 mkdir -p "$CACHE_DIR" 2>/dev/null && chmod 700 "$CACHE_DIR"
-rek "tři konfigurace, příznak nebezpečné instalace zhasnutý, FW_DEBUG vypnutý"
+say "three configurations, unsafe-installation flag off, FW_DEBUG off"
 
-rek "=== 6/6 ověření ==="
+say "=== 6/6 verification ==="
 for u in "$API_URL/?fn=ping" "$BFF_URL/"; do
   k=$(curl -s -o /dev/null -w '%{http_code}' -m 8 "$u" 2>/dev/null)
-  [ "$k" = "200" ] && rek "$u → 200" || rek "!! $u → ${k:-nedostupné} (zkontroluj vhost)"
+  [ "$k" = "200" ] && say "$u → 200" || say "!! $u → ${k:-unreachable} (check the vhost)"
 done
-# Tohle je ta nejpravděpodobnější příčina, proč to někomu nepojede.
+# This is the most likely reason it will not work for someone.
 if ! php -r '
 $c=curl_init(rtrim($argv[1],"/")."/?fn=ping");
 curl_setopt_array($c,[CURLOPT_RETURNTRANSFER=>1,CURLOPT_TIMEOUT=>8]);
-$r=curl_exec($c); exit($r !== false && str_contains((string)$r,"pong") ? 0 : 1);' "$API_URL"; then
+$r=curl_exec($c); exit($r !== false && strpos((string)$r,"pong") !== false ? 0 : 1);' "$API_URL"; then
   echo
-  zle "BFF nedosáhne na API ($API_URL). Bez toho aplikace nepojede.
-     Zkus: je to jméno z tohohle stroje dostupné? Nezakazuje hosting
-     odchozí HTTP? Pomůže někdy API_URL na 127.0.0.1 s hlavičkou Host."
+  die "The BFF cannot reach the API ($API_URL). The app will not run without it.
+     Check: is that name reachable from this machine? Does the hosting
+     forbid outgoing HTTP? Sometimes API_URL on 127.0.0.1 with a Host
+     header helps."
 fi
 
-cat <<KONEC
+cat <<DONE
 
-  Hotovo.
+  Done.
 
-  Aplikace:  $APP_URL
-  Správce:   $ADMIN_LOGIN
+  Application:  $APP_URL
+  Admin:        $ADMIN_LOGIN
 
-  ZBÝVÁ UDĚLAT DVĚ VĚCI RUČNĚ.
+  TWO THINGS REMAIN TO BE DONE BY HAND.
 
-  1) Zakázat na webserveru to, co nemá být veřejné. Pro Apache:
+  1) Forbid on the web server what must not be public. For Apache:
 
      <FilesMatch "\.inc\$">
          Require all denied
@@ -203,8 +206,8 @@ cat <<KONEC
          Require all denied
      </FilesMatch>
 
-     Pro nginx do server bloku — POZOR na pořadí, tohle musí být PŘED
-     blokem, který posílá .php na PHP-FPM, jinak se .inc chytne jako PHP:
+     For nginx in the server block — MIND the order, this must come BEFORE
+     the block that sends .php to PHP-FPM, otherwise .inc is caught as PHP:
 
      location ~ \.inc\$   { return 403; }
      location ~ /\.       { return 403; }
@@ -213,16 +216,20 @@ cat <<KONEC
          fastcgi_pass unix:/run/php/php8.4-fpm.sock;
      }
 
-     Pak to OVĚŘ, nespoléhej na to:
+     Then VERIFY it, do not rely on it:
      curl -o /dev/null -w '%{http_code}\n' $API_URL/config.inc
-     Musí vrátit 403. Když vrátí 200, servíruješ heslo k databázi.
+     It must return 403. If it returns 200, you are serving the database password.
 
-  2) Cron na úklid — potřeba JEN když nemáš Redis:
+  2) Cleanup cron — needed ONLY when you do not have Redis:
 
      */5 * * * * /usr/bin/php $API_DIR/../cronjobs/cleaner.php --quiet
 
-  Push přes nchan tenhle instalák nenastavuje. Bez něj aplikace funguje,
-  jen u statistiky nejsou procenta. Konfigurace je v
-  nginx-nchan.conf.example u frameworku.
+  This installer does not set up push via nchan. The app works without
+  it, only the statistics show no percentages. The configuration is in
+  nginx-nchan.conf.example next to the framework.
 
-KONEC
+  The AI assistant (chat, agent, MCP server) is off. Turning it on is a
+  separate procedure — copy mcp/ next to the BFF, nchan, Stanban — see
+  docs/en/19-ai-deployment.md.
+
+DONE

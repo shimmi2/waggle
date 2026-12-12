@@ -82,12 +82,12 @@ a právě to je důvod, proč tu žádná vrstva navíc není.
 ```php
 case 'save_form_test':
     /* 1. vstupy — vždy jako první, nikdy nesahat na $_REQUEST přímo */
-    $nazev = in_str('nazev', 128);
-    $pocet = in_int('pocet');
+    $name  = in_str('name', 128);
+    $count = in_int('count');
 
     /* 2. sémantika — levné kontroly, bez lookupů do DB */
-    if ($nazev === '')             throw_http_error(400, 'Název je povinný');
-    if ($pocet < 1 || $pocet > 99) throw_http_error(400, 'Počet musí být 1 až 99');
+    if ($name === '')              throw_http_error(400, 'Název je povinný');
+    if ($count < 1 || $count > 99) throw_http_error(400, 'Počet musí být 1 až 99');
 
     /* 3. session */
     if ($user === null)                 throw_http_error(401, 'Nejste přihlášen');
@@ -96,11 +96,11 @@ case 'save_form_test':
     if (!acl_check($user, 'save_form')) throw_http_error(403, 'Nemáte oprávnění');
 
     /* 5. práce */
-    db_ulozit($nazev, $pocet);
+    db_ulozit($name, $count);
 
     /* 6. odpověď */
     send_answer(['op' => 'html', 'sel' => 'main',
-                 'content' => render("$PAGES/form_done.inc", ['nazev' => $nazev])]);
+                 'content' => render("$PAGES/form_done.inc", ['name' => $name])]);
     break;
 ```
 

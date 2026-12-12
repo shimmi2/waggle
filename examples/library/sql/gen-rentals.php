@@ -1,12 +1,13 @@
 <?php
 /* =====================================================================
- *  gen-rentals.php — spuštění generátoru z příkazové řádky
+ *  gen-rentals.php — running the generator from the command line
  *
- *  Vlastní práci dělá gen_rentals() v gen-rentals.inc. Tenhle soubor je
- *  jen obal: přečte přepínače, otevře spojení, zavolá a vypíše souhrn.
- *  Webový instalák si tu funkci volá přímo, bez shellu.
+ *  gen_rentals() in gen-rentals.inc does the actual work. This file is
+ *  only a wrapper: it reads options, opens a connection, calls it and
+ *  prints the summary. The web installer calls that function directly,
+ *  without a shell.
  *
- *  Použití:
+ *  Usage:
  *    php gen-rentals.php --dsn=... --user=Y --pass=Z [--days=730] [--copies=1] [--readers=0]
  * ===================================================================== */
 
@@ -31,5 +32,5 @@ try {
     exit(1);
 }
 
-printf("  %d operací, %d otevřených (%d po termínu), %d čtenářů, %d dní, násobič kusů %d\n",
-       $s['operaci'], $s['otevrenych'], $s['po_terminu'], $s['ctenaru'], $s['dny'], $s['nasobic']);
+printf("  %d operations, %d open (%d overdue), %d readers, %d days, copy multiplier %d\n",
+       $s['operations'], $s['open'], $s['overdue'], $s['readers'], $s['days'], $s['multiplier']);

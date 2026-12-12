@@ -1,21 +1,21 @@
 <!DOCTYPE html>
-<html lang="cs">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Waggle nad AdminLTE</title>
+<title>Waggle on AdminLTE</title>
 <link rel="stylesheet" href="vendor/bootstrap-icons/font/bootstrap-icons.min.css">
 <link rel="stylesheet" href="vendor/bootstrap/dist/css/bootstrap.min.css">
 <link rel="stylesheet" href="vendor/adminlte/dist/css/adminlte.min.css">
 </head>
 <body class="layout-fixed sidebar-expand-lg bg-body-tertiary">
 
-<!-- Chyby jdou do Bootstrap toastů (viz app2.js) -->
+<!-- Errors go to Bootstrap toasts (see app2.js) -->
 <div id="fw_toasts" class="toast-container position-fixed top-0 end-0 p-3" style="z-index:1090"></div>
 
 <!-- ================================================================
-     Shell je STATICKÝ a nikdy se nepřekresluje. Po drátě jdou jen
-     tři vnitřky:  #left_menu, #top_frame, #main
+     The shell is STATIC and never redrawn. Only three insides
+     travel over the wire:  #left_menu, #top_frame, #main
      ================================================================ -->
 <div class="app-wrapper">
 
@@ -28,7 +28,7 @@
                     </a>
                 </li>
             </ul>
-            <!-- cíl není div, ale <ul> — protokol adresuje selektorem, ne typem prvku -->
+            <!-- the target is not a div but a <ul> — the protocol addresses by selector, not element type -->
             <ul class="navbar-nav ms-auto" id="top_frame"></ul>
         </div>
     </nav>
@@ -41,16 +41,16 @@
             </a>
         </div>
         <div class="sidebar-wrapper">
-            <!-- Hledání v menu: stačí tenhle input, zbytek dělá AdminLTE.
-                 Filtruje živě i položky, které přišly po drátě. -->
+            <!-- Menu search: this input is enough, AdminLTE does the rest.
+                 It filters live even items that arrived over the wire. -->
             <div class="px-3 pt-3 pb-1">
                 <div class="input-group input-group-sm">
                     <span class="input-group-text"><i class="bi bi-search"></i></span>
-                    <input type="search" class="form-control" placeholder="Hledat v menu…"
-                           data-lte-toggle="sidebar-search" aria-label="Hledat v menu">
+                    <input type="search" class="form-control" placeholder="Search the menu…"
+                           data-lte-toggle="sidebar-search" aria-label="Search the menu">
                 </div>
                 <div class="text-secondary small mt-2 d-none" data-lte-search-empty>
-                    <i class="bi bi-dash-circle me-1"></i>Nic nenalezeno
+                    <i class="bi bi-dash-circle me-1"></i>Nothing found
                 </div>
             </div>
             <nav class="mt-2">
@@ -67,7 +67,7 @@
     </main>
 
     <footer class="app-footer">
-        <div class="float-end d-none d-sm-inline">shell statický, obsah po drátě</div>
+        <div class="float-end d-none d-sm-inline">static shell, content over the wire</div>
         <strong>Framework demo</strong> — AdminLTE 4.9.1
     </footer>
 </div>

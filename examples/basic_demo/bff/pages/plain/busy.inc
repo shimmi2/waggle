@@ -1,50 +1,50 @@
 <div class="card">
-  <h2>Zaneprázdněno — jedna operace, čtyři chování</h2>
-  <p>Na drátě je to vždycky <code>{"op":"busy"}</code>. Překryv si framework vyrobí
-     sám nad libovolným prvkem — stránka si pro něj nic nepřipravuje. Porovnej
-     s <a href="#?function=progress" data-fw>Průběhem zpracování</a>, kde si bar
-     drží stránka a server sahá na jeho atributy.</p>
+  <h2>Busy — one operation, four behaviours</h2>
+  <p>On the wire it is always <code>{"op":"busy"}</code>. The framework makes the
+     overlay itself over any element — the page prepares nothing for it. Compare
+     with <a href="#?function=progress" data-fw>Processing progress</a>, where the
+     page keeps the bar and the server touches its attributes.</p>
 
   <div id="busy_zone" style="border:1px solid #ccc;padding:24px;text-align:center;min-height:150px">
-    Sem se vejde obsah, nad kterým překryv leží.
-    <div id="busy_out"><small>&nbsp;</small>  <h3>Div vyšší než obrazovka</h3>
-  <p><small>Klikni na „Vysoký div", odscrolluj kamkoli a text je pořád vidět.
-     Obsah překryvu sedí ve vnitřním pásu s <code>position:sticky</code>, takže
-     ho prohlížeč sám drží ve výřezu. Bez toho by přistál v geometrickém středu
-     téhle roury — tedy nikde.</small></p>
+    Content the overlay lies over fits here.
+    <div id="busy_out"><small>&nbsp;</small>  <h3>A div taller than the screen</h3>
+  <p><small>Click "Tall div", scroll anywhere and the text is still visible.
+     The overlay content sits in an inner strip with <code>position:sticky</code>,
+     so the browser keeps it in the viewport itself. Without that it would land
+     in the geometric centre of this tube — i.e. nowhere.</small></p>
   <div id="busy_tall" style="border:1px solid #ccc;height:2400px;padding:12px">
-    začátek roury
-    <div style="margin-top:2300px">konec roury</div>
+    start of the tube
+    <div style="margin-top:2300px">end of the tube</div>
   </div>
 </div>
   </div>
 
   <p>
-    <a href="#?function=busy_quick"  data-fw>Krátká operace (150 ms)</a> &nbsp;
-    <a href="#?function=busy_phases" data-fw>Tři fáze, kolečko</a> &nbsp;
-    <a href="#?function=busy_bar"    data-fw>Kolečko → pruh s procenty</a> &nbsp;
-    <a href="#?function=busy_clear"  data-fw>Překreslení okna překryv sundá</a> &nbsp;
+    <a href="#?function=busy_quick"  data-fw>Short operation (150 ms)</a> &nbsp;
+    <a href="#?function=busy_phases" data-fw>Three phases, spinner</a> &nbsp;
+    <a href="#?function=busy_bar"    data-fw>Spinner → bar with percentages</a> &nbsp;
+    <a href="#?function=busy_clear"  data-fw>Redrawing the window removes the overlay</a> &nbsp;
     <a href="#?function=busy_slow"   data-fw
-       data-busy="Kompletuji data…" data-busy-sel="#busy_zone">data-busy — bez serveru</a> &nbsp;
+       data-busy="Assembling data…" data-busy-sel="#busy_zone">data-busy — without the server</a> &nbsp;
     <a href="#?function=busy_slow"   data-fw
-       data-busy="Hledej mě — jsem vidět i tady dole." data-busy-sel="#busy_tall">Vysoký div</a>
+       data-busy="Find me — I am visible down here too." data-busy-sel="#busy_tall">Tall div</a>
   </p>
 
   <p><small>
-    <b>Krátká operace neukáže nic</b> — prvních 300 ms se nekreslí, protože záblesk
-    působí pomaleji než ticho. <b>Tři fáze</b> jsou tři obyčejná volání; jedno okno
-    = jeden překryv, takže se nehromadí. <b>Kolečko a pruh nejsou dva typy</b> —
-    bez <code>pct</code> se točí, s <code>pct</code> se promění v pruh.
+    <b>A short operation shows nothing</b> — the first 300 ms are not drawn, because
+    a flash feels slower than silence. <b>Three phases</b> are three ordinary calls;
+    one window = one overlay, so they do not pile up. <b>Spinner and bar are not two
+    types</b> — without <code>pct</code> it spins, with <code>pct</code> it turns into a bar.
   </small></p>
 
-  <p><small><b>Poslední odkaz neposílá žádný busy.</b> Má jen
-     <code>data-busy</code> a překryv si pustí prohlížeč sám — ví přece, že
-     odeslal a čeká. Bez serveru, bez nchanu. Operace <code>busy</code> je pro
-     to, co zná jen server: procenta, fáze, počty.</small></p>
+  <p><small><b>The data-busy links send no busy.</b> They only have
+     <code>data-busy</code> and the browser starts the overlay itself — it knows it
+     sent a request and is waiting. No server, no nchan. The <code>busy</code>
+     operation is for what only the server knows: percentages, phases, counts.</small></p>
 
-  <p><small><b>Ostatní se doručuje pushem, ne streamem.</b> PHP si drží request a mezi kroky
-     volá <code>fw_publish()</code>, což je krátký POST na nchan na localhostu.
-     Apache v té cestě není, takže jeho buffering nic nedrží — nejsou proto potřeba
-     ani <code>fw_stream_start()</code>, ani worker na pozadí. Bez nchanu vrátí
-     endpoint 503.</small></p>
+  <p><small><b>The rest is delivered by push, not a stream.</b> PHP keeps the request
+     and calls <code>fw_publish()</code> between steps, a short POST to nchan on
+     localhost. Apache is not in that path, so its buffering holds nothing — hence
+     neither <code>fw_stream_start()</code> nor a background worker is needed.
+     Without nchan the endpoint returns 503.</small></p>
 </div>

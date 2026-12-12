@@ -2,8 +2,9 @@
 
 ## Framework zůstane jednoduchý
 
-To je podmínka, ne ambice. Knihovna jsou tři soubory a nic z toho, co
-následuje, se do nich nedostane. Hranice z
+To je podmínka, ne ambice. Jádro knihovny jsou tři soubory a nic z toho, co
+následuje, se do nich nedostane. I AI z vydání 2.0 stojí vedle nich ve
+volitelných souborech: kdo je nenačte, nemá je. Hranice z
 [01 — Motivace](01-motivace.md) platí dál: tvrdá závislost je jediná
 (HTML, CSS, JavaScript), volitelná jedna (nchan).
 
@@ -36,62 +37,44 @@ projekt postavený:
 
 ## Integrace s AI
 
-Největší kus plánované práce. Vychází ze zkušeností autora z nasazení u
-velkého telekomunikačního operátora. Model je pochopitelně to první, bez
-čeho se agent nehne — ale sám o sobě z něj užitečného pomocníka neudělá.
-Rozdíl mezi hračkou a nástrojem dělá **přístup k datům a k obrazovce**:
-k tomu, co firma opravdu ví, a k možnosti výsledek rovnou ukázat.
+Vychází ze zkušeností autora z nasazení u velkého telekomunikačního
+operátora. Model je pochopitelně to první, bez čeho se agent nehne — ale
+sám o sobě z něj užitečného pomocníka neudělá. Rozdíl mezi hračkou
+a nástrojem dělá **přístup k datům a k obrazovce**: k tomu, co firma opravdu
+ví, a k možnosti výsledek rovnou ukázat.
 
-### MCP server nad API
+### Hotovo ve 2.0
 
-Endpointy aplikace se agentům zpřístupní přes MCP server. Ten se staví nad
-už existující konvenci endpointu — jméno funkce, vstupy přes `in_*`,
-oprávnění přes ACL — takže popis nástrojů pro agenta vzniká z toho, co
-v projektu stejně je, a ne jako druhá, ručně udržovaná definice.
+* **MCP server nad API.** Nástroje vznikají z komentářů u endpointů, ne jako
+  druhá, ručně udržovaná definice. Agent volá tytéž endpointy jako
+  prohlížeč, se sezením toho, kdo se ptá.
+* **Miniagent Stanban.** Malý agent s vlastním repem: náš MCP server, cizí
+  MCP servery, skilly, konverzace, které běží samy a během čekání na
+  uživatele spí.
+* **Pomocník v aplikaci.** Chat vpravo dole, výsledky agenta jako hotové
+  obrazovky aplikace, změny dat jen po potvrzení v dialogu.
+* **Angličtina.** Kód, komentáře, příklady i výchozí texty pro uživatele
+  jsou anglicky; ostatní jazyky (zatím čeština) jsou v `fw-texts.js` a `fw-texts.inc`
+  a volí se pro každého uživatele zvlášť.
+  Dokumentace je v obou jazycích, `docs/` česky a `docs/en/` anglicky.
 
-Oprávnění se tím **nemění ani neobcházejí**. Agent volá tytéž endpointy
-jako prohlížeč, se sezením toho, kdo se ptá, a dostane 403 na totéž, na co
-by ho dostal člověk.
+Začíná se [15 — AI v aplikaci](15-ai-prehled.md).
 
-### Vlastní miniagent
+### Co přijde dál
 
-K tomu malý agent, který umí zapojit náš MCP server, cizí MCP servery,
-skilly a v omezené míře další nástroje. Záměrně **malý**: není to
-konkurence velkým agentním prostředím, je to to, co se dá zabudovat do
-firemní aplikace a provozovat bez dramatu.
-
-### Agentický pomocník v aplikaci
-
-Cíl, ke kterému obojí směřuje: do projektů půjde vložit pomocníka, který
-umí prohledat naše i cizí data, něco udělat — a pomocí frameworku
-**přesměrovat rovnou UI klienta** na výsledek.
-
-Tohle je ta část, kde Waggle dává agentovi něco, co jinde chybí. Agent
-nemusí odpověď popisovat slovy a nechat člověka, aby si ji naklikal. Umí
-poslat tytéž příkazy, jaké posílá kterýkoli endpoint — takže výstupem
-agenta může být **hotová obrazovka**, ne odstavec textu.
-
-Ukázkový průběh nad knihovnou z `examples/library`:
-
-```
-uživatel:  „Najdi knihy o lásce."
-
-agent:     zavolá books_list přes MCP, projde výsledky, vybere
-           relevantní
-
-           pošle příkaz html do okna main   -> seznam nalezených knih
-           pošle příkaz notify              -> krátké shrnutí
-           do reportu připíše komentář, proč vybral zrovna tyhle
-```
-
-Uživatel se nedívá na popis výsledku. Dívá se na výsledek — na téže
-obrazovce, se stejným filtrem a stejnými odkazy, jaké by dostal, kdyby si
-ho vyklikal sám. Komentář agenta jde vedle toho, ne místo toho.
+* **Auditor.** Druhý model, který úkon posoudí dřív, než ho uživatel
+  potvrdí; posudek se ukáže v dialogu. Protokol na něj má připravené pole.
+* **Agent bez otevřené záložky.** Přihlášení k MCP serveru jinak než
+  sezením z prohlížeče, úlohy z cronu, schvalování na jiném zařízení.
+* **Částečné schválení.** Z dávky úkonů povolit jen některé; protokol to
+  umí, dialog zatím ne.
 
 ## Co se tím nemění
 
-* Protokol zůstává `v1`. Nic z výše uvedeného si nevyžádá nový příkaz;
-  agent posílá tytéž příkazy jako server.
+* Agent posílá tytéž příkazy jako server; nově přibyl jen `ai_info`. Zprávy
+  agenta mají obálku `v2`, podle které klient pozná, že se má nejdřív
+  zeptat ([16 — Protokol pro agenta](16-agent-protokol.md)). Všechno
+  ostatní zůstává `v1`.
 * Oprávnění zůstávají v datovém API. Agent je klient jako každý jiný.
 * Knihovna zůstává oddělitelná. Kdo nechce nic z téhle kapitoly, nedostane
   z ní do projektu ani řádek.

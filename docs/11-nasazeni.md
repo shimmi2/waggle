@@ -6,6 +6,9 @@ PHP 7.4+ (testováno na 7.4 i 8.4), jakýkoli webserver. Push navíc potřebuje
 nginx s modulem nchan. Klient potřebuje `fetch`, `Promise` a `URLSearchParams`;
 push navíc `EventSource`, synchronizace mezi okny `BroadcastChannel`.
 
+AI (agent, chat, MCP server) má vlastní postup a požadavky:
+[19 — AI: nasazení a konfigurace](19-ai-nasazeni.md).
+
 ## Rozdělení app / api
 
 Aplikace zná jedinou adresu: `Fw.init({bff: '…'})`. Nic víc. Proto může
@@ -56,6 +59,7 @@ základní adresa). Každá adresa sama dál dodržuje pravidlo výše.
 | `STREAM_PHP` | pin na konkrétní binárku |
 | HTTPS | silně doporučené; framework ho nevynucuje. Bez něj push chodí, ale podpis dávek se neověří (propadnou na nepodepsanou sadu) |
 | hlavičky | doporučené, viz níže — rozhoduje správce nasazení |
+| AI | klíče mimo git a prohlížeč, agent jen na 127.0.0.1, adresáře mimo docroot, [19](19-ai-nasazeni.md) |
 
 ## Doporučené hlavičky
 

@@ -1,19 +1,20 @@
 /* =====================================================================
- *  app2.js — lepidlo mezi frameworkem a AdminLTE.
+ *  app2.js — the glue between the framework and AdminLTE.
  *
- *  Celá integrace je 20 řádků, protože AdminLTE 4 má initialize()/
- *  teardown() postavené přesně pro tenhle typ částečných překreslení.
- *  teardown() odstřelí listenery přes AbortController, takže je
- *  initialize() idempotentní a nic se nezdvojí.
+ *  The whole integration is 20 lines, because AdminLTE 4 has
+ *  initialize()/teardown() built exactly for this kind of partial redraw.
+ *  teardown() removes listeners through an AbortController, so
+ *  initialize() is idempotent and nothing is doubled.
  * ===================================================================== */
 (function () {
 'use strict';
 
-/* Jedna dávka může vyměnit tři divy — reinicializuj až jednou po ní. */
-/* Co vůbec potřebuje oživit. Když v doručeném kusu nic takového není
-   (a to je většina dávek — progress bar mění jen text v <span>), nemá
-   smysl volat initialize(). Bez téhle podmínky se AdminLTE během
-   progress baru reinicializoval 101x, 10x za sekundu. */
+/* One batch may swap three divs — reinitialise only once after it. */
+/* What needs bringing to life at all. When the delivered piece has nothing
+   like that (and that is most batches — the progress bar changes only text
+   in a <span>), there is no point calling initialize(). Without this
+   condition AdminLTE was reinitialised 101 times during the progress bar,
+   10 times a second. */
 var LIVE = '[data-lte-toggle],[data-bs-toggle],.nav-treeview,.card-tools,.direct-chat';
 
 var pending = null;
@@ -25,12 +26,12 @@ function reinit() {
         document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (el) {
             if (!bootstrap.Tooltip.getInstance(el)) new bootstrap.Tooltip(el);
         });
-        Fw.debug('AdminLTE reinicializován');
+        Fw.debug('AdminLTE reinitialised');
     }, 0);
 }
 
-/* Před výměnou zlikviduj instance Bootstrapu uvnitř — jinak zůstanou
-   viset tooltipy a backdropy přilepené na <body>. */
+/* Before the swap, dispose of the Bootstrap instances inside — otherwise
+   tooltips and backdrops stay hanging, stuck to <body>. */
 Fw.on('beforeReplace', function (el) {
     el.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (n) {
         var t = bootstrap.Tooltip.getInstance(n); if (t) t.dispose();
@@ -45,8 +46,9 @@ Fw.on('afterReplace', function (el) {
 });
 
 /* ---------------------------------------------------------------------
- *  Hlášení přes Bootstrap toast. AdminLTE 4 vlastní toast nemá,
- *  staví na BS5. Ukázka toho, že hlášení frameworku je přepsatelné.
+ *  Notifications through a Bootstrap toast. AdminLTE 4 has no toast of
+ *  its own, it builds on BS5. An example that the framework's
+ *  notifications can be overridden.
  * ------------------------------------------------------------------- */
 var TOAST = {
     success: ['text-bg-success', 'bi-check-circle-fill',      5000],
@@ -67,8 +69,8 @@ Fw.notify = function (kind, msg) {
     el.innerHTML = '<div class="d-flex"><div class="toast-body"><i class="bi ' + cfg[1]
                  + ' me-2"></i><span></span></div>'
                  + '<button type="button" class="btn-close btn-close-white me-2 m-auto" '
-                 + 'data-bs-dismiss="toast" aria-label="Zavřít"></button></div>';
-    el.querySelector('span').textContent = msg;     // textContent = žádné XSS
+                 + 'data-bs-dismiss="toast" aria-label="Close"></button></div>';
+    el.querySelector('span').textContent = msg;     // textContent = no XSS
 
     host.appendChild(el);
     var t = new bootstrap.Toast(el, { delay: cfg[2] });
@@ -78,19 +80,20 @@ Fw.notify = function (kind, msg) {
 
 Fw.error = function (msg) { Fw.notify('error', msg); };
 
-/* Vlastní operace projektu — důkaz, že registr jde rozšířit zvenčí,
-   a že ctx.origin nese informaci, odkud dávka přišla. */
+/* A custom project operation — proof that the registry can be extended
+   from outside, and that ctx.origin tells where the batch came from. */
 Fw.register('sync_note', function (c, ctx) {
     var n = document.getElementById('sync_note');
     if (!n) return;
     var fromOther = ctx && ctx.origin === 'broadcast';
     n.className = 'badge ' + (fromOther ? 'text-bg-info' : 'text-bg-secondary');
-    n.textContent = fromOther ? 'změna přišla z jiného okna' : 'měníte v tomhle okně';
+    n.textContent = fromOther ? 'the change came from another window' : 'you are changing it in this window';
 });
 
-/* Poznámku rozesílá projekt sám — knihovna o ní nic neví. Do jiného okna
-   projde jen díky rozšíření access.broadcast níže; výchozí tabulka vlastní
-   operace z broadcastu nepouští. Fw.broadcast ji provede i tady (local). */
+/* The project broadcasts the note itself — the library knows nothing
+   about it. It reaches another window only thanks to the access.broadcast
+   extension below; the default table does not let custom operations in
+   from broadcast. Fw.broadcast runs it here too (local). */
 document.addEventListener('input', function (ev) {
     var el = ev.target;
     if (el.matches && el.matches('[data-fw-sync]')) Fw.broadcast([{ op: 'sync_note' }]);

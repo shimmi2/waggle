@@ -1,36 +1,36 @@
 /* =====================================================================
- *  app.js — klientská část knihovny
+ *  app.js — the client side of the library
  *
- *  Je to schválně krátké. Všechno rozhodování je na serveru; klient jen
- *  aplikuje příkazy a řeší tři věci, které server řešit nemůže.
+ *  Deliberately short. All decisions are on the server; the client only
+ *  applies commands and handles three things the server cannot.
  * ===================================================================== */
 (function () {
 'use strict';
 
 /* ---------------------------------------------------------------------
- *  1) Vypršené sezení
+ *  1) Expired session
  *
- *  Backend vrátí 401 a BFF ho předá jako příkaz error s kódem 401.
- *  Výchozí obsluha by jen ukázala červenou hlášku a uživatel by zůstal
- *  koukat na obrazovku, která už mu nepatří. Přepíšeme ji tedy tak, aby
- *  aplikace spadla zpátky na přihlášení.
+ *  The backend returns 401 and the BFF passes it on as an error command
+ *  with code 401. The default handler would only show a red message and
+ *  the user would be left looking at a screen that is no longer theirs.
+ *  So we override it to drop the app back to the login.
  *
- *  Tohle je ten registr operací z kapitoly 04 — žádný zásah do
- *  frameworku, jen jiné chování jedné operace.
+ *  This is the operation registry from chapter 04 — no change to the
+ *  framework, just different behaviour of one operation.
  * ------------------------------------------------------------------- */
 Fw.register('error', function (c) {
     if (c.code === 401) {
-        Fw.notify('error', c.message || 'Byl jste odhlášen.');
+        Fw.notify('error', c.message || 'You were logged out.');
         Fw.session = null;
         try { localStorage.removeItem('fw_session'); } catch (e) {}
-        /* Překryv musí zmizet PRVNÍ. Přihlašovací obrazovka se kreslí do
-           okna main, takže otevřený dialog by zůstal ležet nad ní — se
-           svým tmavým pozadím přes celou plochu. Uživatel by koukal na
-           formulář, který se nikdy neuloží, a přihlásit se nemohl,
-           protože login by byl pod tím.
+        /* The overlay must go FIRST. The login screen is drawn into the
+           main window, so an open dialog would stay on top of it — with
+           its dark backdrop over the whole page. The user would look at a
+           form that will never save and could not log in, because the
+           login would be underneath.
 
-           Je to cena za to, že okna jsou nezávislá: kdo překreslí jedno,
-           musí si vzpomenout na ostatní. */
+           It is the price of independent windows: whoever redraws one
+           must remember the others. */
         Fw.clear('overlay');
         return Fw.send('index', {}, { history: false });
     }
@@ -38,10 +38,10 @@ Fw.register('error', function (c) {
 });
 
 /* ---------------------------------------------------------------------
- *  2) Hlášení uživateli
+ *  2) Messages to the user
  *
- *  Výchozí Fw.notify umí jeden box. Tady z toho děláme krátkodobé
- *  bubliny, protože po vrácení knihy jich může přijít víc za sebou.
+ *  The default Fw.notify has one box. Here we turn it into short-lived
+ *  bubbles, because after returning a book several may come in a row.
  * ------------------------------------------------------------------- */
 var box = document.getElementById('fw_error');
 Fw.notify = function (kind, msg) {
@@ -49,7 +49,7 @@ Fw.notify = function (kind, msg) {
     if (!box) { if (kind === 'error') alert(msg); return; }
     var el = document.createElement('div');
     el.className = 'fw-note fw-note-' + kind;
-    el.textContent = msg;                       // textContent = žádné XSS
+    el.textContent = msg;                       // textContent = no XSS
     box.style.display = 'block';
     box.appendChild(el);
     setTimeout(function () {
@@ -63,15 +63,15 @@ Fw.notify = function (kind, msg) {
 
 
 /* ---------------------------------------------------------------------
- *  3) Lepidlo na šablonu
+ *  3) Glue for the template
  *
- *  Tohle je ten postup z kapitoly 08. Šablona si při startu proleze DOM
- *  a navěsí se na to, co najde; když pak framework kus DOMu vymění,
- *  o výměně neví. Dvě věci je proto potřeba udělat ručně.
+ *  This is the procedure from chapter 08. At start the template walks the
+ *  DOM and hooks onto what it finds; when the framework later swaps a
+ *  piece of the DOM, it does not know. Two things must be done by hand.
  *
- *  Pozor na pořadí: tooltip se musí ZRUŠIT před výměnou, ne až po ní.
- *  Bootstrap si drží odkaz na prvek, který už ve stránce nebude, a
- *  bublina by zůstala viset nad prázdným místem.
+ *  Mind the order: a tooltip must be DISPOSED before the swap, not after.
+ *  Bootstrap keeps a reference to an element that will no longer be in
+ *  the page, and the bubble would stay hanging over an empty spot.
  * ------------------------------------------------------------------- */
 Fw.on('beforeReplace', function (el) {
     if (!window.bootstrap) return;
@@ -87,57 +87,61 @@ Fw.on('afterReplace', function (el) {
             if (!bootstrap.Tooltip.getInstance(n)) new bootstrap.Tooltip(n);
         });
 
-    /* Menu má vlastní scrollbar, který počítá s výškou obsahu. Po výměně
-       položek (tedy při přihlášení a odhlášení) ji musí přepočítat. */
+    /* The menu has its own scrollbar, which depends on the content
+       height. After the items are swapped (i.e. at login and logout) it
+       must recalculate. */
     if (el.closest && el.closest('#layout-menu') && window.Helpers) {
         try { window.Helpers.mainMenu && window.Helpers.mainMenu.update(); } catch (e) {}
     }
 });
 
 /* ---------------------------------------------------------------------
- *  4) Sbalení menu
+ *  4) Collapsing the menu
  *
- *  Šipka u nápisu Knihovna je ze šablony a main.js jí navěsí
- *  Helpers.toggleCollapsed(). Jenže ta na velké obrazovce nedělá NIC:
- *  vede na _setCollapsed() a celé jeho tělo je uvnitř
- *  `if (this.isSmallScreen())`. Třídu layout-menu-collapsed v celém
- *  helpers.js nikdo nezapisuje — jen čte v isCollapsed(). V plné
- *  šabloně ji dopisuje template-customizer.js, což je jejich přepínač
- *  vzhledu pro ukázkové stránky; ten v aplikaci nechceme.
+ *  The arrow by the Library title comes from the template and main.js
+ *  hooks Helpers.toggleCollapsed() onto it. But on a large screen that
+ *  does NOTHING: it leads to _setCollapsed(), whose whole body is inside
+ *  `if (this.isSmallScreen())`. Nobody in all of helpers.js writes the
+ *  layout-menu-collapsed class — it is only read in isCollapsed(). In
+ *  the full template template-customizer.js adds it, their appearance
+ *  switcher for the sample pages; we do not want that in the app.
  *
- *  Kliknutí tedy neudělalo nic a nic ani nevypsalo, což se hledá blbě.
- *  CSS na sbalení je v core.css hotové, chybí jen ten, kdo tu třídu
- *  nasadí. Pět řádků je lacinějších než tahat sem celý customizer.
+ *  So the click did nothing and printed nothing, which is hard to track
+ *  down. The collapse CSS in core.css is ready, only someone to set the
+ *  class is missing. Five lines are cheaper than pulling in the whole
+ *  customizer.
  * ------------------------------------------------------------------- */
 document.addEventListener('click', function (e) {
     if (!e.target.closest || !e.target.closest('.layout-menu-toggle')) return;
     e.preventDefault();
-    /* Malou obrazovku necháváme šabloně. Tam toggleCollapsed() funguje
-       (přepíná layout-menu-expanded) a druhá obsluha by ji vyrušila —
-       navíc třídu .layout-menu-toggle nese i hamburger v navbaru a
-       podkladová plocha pod vysunutým menu. */
-    var male = window.Helpers ? Helpers.isSmallScreen() : window.innerWidth < 1200;
-    if (male) return;
+    /* Small screens are left to the template. There toggleCollapsed()
+       works (it toggles layout-menu-expanded) and a second handler would
+       cancel it — besides, the hamburger in the navbar and the backdrop
+       under the slid-out menu carry the .layout-menu-toggle class too. */
+    var small = window.Helpers ? Helpers.isSmallScreen() : window.innerWidth < 1200;
+    if (small) return;
 
     document.documentElement.classList.toggle('layout-menu-collapsed');
-    /* Scrollbar menu si drží spočítanou výšku obsahu; po změně šířky se
-       položky přelomí jinak a musí se přepočítat. */
+    /* The menu scrollbar keeps a computed content height; after a width
+       change the items wrap differently and it must recalculate. */
     try { window.Helpers && Helpers.mainMenu && Helpers.mainMenu.update(); } catch (er) {}
 });
 
-/* Adresa BFF přichází z config.js, který vyrobil instalák. Kdyby chyběl,
-   je lepší to říct nahlas než tiše volat vlastní adresu a dostávat 404. */
+/* The BFF address comes from config.js, made by the installer. If it is
+   missing, better say so out loud than silently call our own address
+   and get 404. */
 if (!window.LIB_BFF_URL) {
     document.getElementById('main').innerHTML =
         '<div class="card"><div class="card-body">' +
-        '<h5>Chybí konfigurace</h5><p class="mb-0">Nenašel jsem ' +
-        '<code>config.js</code> s adresou BFF. Zkopíruj ' +
-        '<code>config.example.js</code> a doplň ji, nebo pusť instalák.</p></div></div>';
+        '<h5>Configuration missing</h5><p class="mb-0">I did not find ' +
+        '<code>config.js</code> with the BFF address. Copy ' +
+        '<code>config.example.js</code> and fill it in, or run the installer.</p></div></div>';
 } else {
     Fw.init({ bff: window.LIB_BFF_URL,
               access: window.LIB_FW_ACCESS || undefined,
               restore:   window.LIB_FW_RESTORE !== false,
-              deepLinks: window.LIB_FW_DEEPLINKS === true });
+              deepLinks: window.LIB_FW_DEEPLINKS === true,
+              chat: window.LIB_CHAT || {} });
 }
 
 })();

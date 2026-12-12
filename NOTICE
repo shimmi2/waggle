@@ -1,17 +1,18 @@
 Waggle
 Copyright 2026 Tomáš Šimek
 
-Licencováno podle Apache License, Version 2.0 — viz soubor LICENSE.
+Licensed under the Apache License, Version 2.0 — see the LICENSE file.
 
-Knihovnou jsou soubory fw.inc, io.inc a fw.js. Zbytek repozitáře jsou příklady,
-nástroje a dokumentace.
+The library is the files fw.inc, io.inc and fw.js, plus the optional AI
+files (fw-agent.js, fw-chat.*, mcp/fw-mcp.inc) and texts in other languages (fw-texts.*).
+The rest of the repository is examples, tools and documentation.
 
 --------------------------------------------------------------------------
-Kód třetích stran
+Third-party code
 
-Dva příklady přibalují pro pohodlí knihovny třetích stran. Nejsou
-součástí Waggle a platí pro ně jejich vlastní licence, které zůstávají
-v jejich adresářích:
+Two examples bundle third-party libraries for convenience. They are not
+part of Waggle and are covered by their own licences, which stay in
+their directories:
 
   AdminLTE          examples/basic_demo/app-adminlte/vendor/adminlte/LICENSE         MIT
   Bootstrap         examples/basic_demo/app-adminlte/vendor/bootstrap/LICENSE        MIT
@@ -21,7 +22,7 @@ v jejich adresářích:
                     Copyright (c) 2022 ThemeSelection
                     https://github.com/themeselection/sneat-html-admin-template-free
 
-Ze Sneatu je přibalena PODMNOŽINA: bez jQuery, apex-charts, masonry
-a highlight, které skořápka nepotřebuje, a se souborem ikon oříznutým
-z 2429 položek na jedenáct. Bootstrap a Boxicons jsou uvnitř jeho
-core.css a iconify-icons.css, tedy pod toutéž licencí MIT.
+A SUBSET of Sneat is bundled: without jQuery, apex-charts, masonry and
+highlight, which the shell does not need, and with the icon file trimmed
+from 2429 entries to eleven. Bootstrap and Boxicons are inside its
+core.css and iconify-icons.css, i.e. under the same MIT licence.

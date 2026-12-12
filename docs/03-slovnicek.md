@@ -65,6 +65,21 @@ API přes HTTP.
 | **okno** | pojmenovaná oblast stránky, na kterou míří příkazy — `left_menu`, `top_frame`, `main`, `overlay`. Zpravidla je to `<div>` s tím `id`. Úmluva, ne pravidlo: cíl je vždy CSS selektor, takže příkaz může mířit i na jednotlivý prvek — třeba na jedno pole formuláře nebo na řádek tabulky. |
 | **příkaz** | jedna položka odpovědi: `op` plus jeho parametry. Úplný seznam v [04 — Protokol](04-protokol.md). |
 
+## AI (od vydání 2.0)
+
+| pojem | co to je |
+|---|---|
+| **agent** | program, který vede rozhovor s modelem a volá nástroje. Ve Waggle Stanban. |
+| **model** | jazykový model za OpenAI API; agent ho volá, aplikace nikdy. |
+| **MCP server** | nabízí agentovi nástroje nad aplikací, `mcp/fw-mcp.inc`. |
+| **nástroj** `data_…` | endpoint datového API; agent dostane JSON. |
+| **nástroj** `show_…` | obrazovka BFF; ukáže se uživateli, agent dostane „odesláno". |
+| **zelený dialog** | agent chce něco ukázat; uživatel povolí nebo zamítne. |
+| **červený dialog** | agent chce změnit data; bez OK se nestane nic. |
+| **`caller`** | id záložky, do které patří odpovědi agenta. Model ho nevidí. |
+| **`ai_info`** | příkaz: co má uživatel v okně před sebou, řečeno pro agenta. |
+| **uspání** | agent čeká na rozhodnutí uživatele tak, že skončí; klik ho probudí. |
+
 ## Jména v kódu
 
 | | |

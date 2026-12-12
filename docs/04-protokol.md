@@ -55,7 +55,7 @@ shody; když selektor nenajde nic, je to varování v konzoli, ne chyba.
 
 ## Reference příkazů
 
-Celá sada je **sedmnáct příkazů** a vejde se na jednu obrazovku. Tohle
+Celá sada je **osmnáct příkazů** a vejde se na jednu obrazovku. Tohle
 je ta tabulka, kterou si stačí vytisknout; podrobnosti jsou pod ní.
 
 | op | pole | co dělá |
@@ -77,6 +77,7 @@ je ta tabulka, kterou si stačí vytisknout; podrobnosti jsou pod ní.
 | `call` | `fn`, `args[]` | zavolá funkci z `Fw.callable` |
 | `subscribe` | `name`, `url`, `token`, `key` | otevře push kanál; `key` ověřuje podpis |
 | `unsubscribe` | `name` | zavře kanál; bez `name` všechny |
+| `ai_info` | `win`, `info` | co je v okně vidět, řečeno pro agenta ([18](18-chat.md)) |
 
 Co v tabulce **není a nikdy nebude**: příkaz, který se odkazuje na
 „prvek, který akci vyvolal", příkaz na vyhodnocení kódu a příkaz, který

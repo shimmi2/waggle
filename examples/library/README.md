@@ -1,221 +1,237 @@
-# Knihovna — startovací balík Waggle
+# Library — the Waggle starter kit
 
-Celá aplikace ve třech vrstvách: frontend, BFF a datové API. Půjčovna
-knih, protože na ní je vidět všechno, co firemní aplikace potřebuje —
-katalog s filtrem, výpůjčky se stavy, statistika, uživatelé a oprávnění.
+A whole application in three layers: frontend, BFF and data API. A book
+lending library, because it shows everything a business app needs — a
+catalogue with a filter, rentals with states, statistics, users and
+permissions. With the optional AI part on top: a chat, an agent and an MCP
+server.
 
-**Nečti to jako demo.** `examples/basic_demo/app` a `examples/basic_demo/app-adminlte` jsou dema,
-ta ukazují protokol. Tady se **začíná nový projekt**: vezmeš to, přejmenuješ
-domény a knihy vyměníš za to, co doopravdy potřebuješ. Jak na to krok za
-krokem je v [13 — Nový projekt z příkladu](../../docs/13-novy-projekt.md).
+**Do not read it as a demo.** `examples/basic_demo/app` and
+`examples/basic_demo/app-adminlte` are demos, they show the protocol. This is
+where **a new project starts**: you take it, rename the domains and swap the
+books for what you really need. Step by step in
+[13 — New project from the example](../../docs/en/13-new-project.md).
+
+> Waggle was developed in the Czech Republic. The sample data contain Czech
+> names and a few Czech classics; an agent can replace them easily when
+> deploying.
 
 ---
 
-## Než to zkusíš přes `php -S`
+## Before you try it with `php -S`
 
 ```bash
 PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8080 -t api
 PHP_CLI_SERVER_WORKERS=4 php -S 127.0.0.1:8081 -t bff
 ```
 
-**Bez `PHP_CLI_SERVER_WORKERS` to zamrzne.** Vývojový server PHP obsluhuje
-jeden požadavek v jednu chvíli a BFF volá API po HTTP — takže BFF čeká na
-API, které se nemá kdo chopit. Vypadá to jako zatuhlá síť a hledá se to
-hodinu. Na Apache ani nginxu se to stát nemůže, tam běží víc procesů.
+**Without `PHP_CLI_SERVER_WORKERS` it freezes.** The PHP development server
+handles one request at a time and the BFF calls the API over HTTP — so the
+BFF waits for an API nobody is free to serve. It looks like a stuck network
+and takes an hour to find. It cannot happen on Apache or nginx, they run
+several processes.
 
 ---
 
-## Instalace
+## Installation
 
-Dvě cesty a dělí je to, jestli mají být vrstvy **doopravdy** oddělené.
+Two routes, divided by whether the layers should be **really** separated.
 
-### `install.php` — z webu, do místa
+### `install.php` — from the web, in place
 
-Nahraj adresář na hosting, vytvoř v něm prázdný soubor `INSTALL_ALLOWED`
-(`touch INSTALL_ALLOWED`, nebo přes FTP), otevři `install.php` v prohlížeči
-a vyplň přístup k databázi. Bez toho souboru instalák odmítne běžet — je to
-pojistka, aby čerstvě nahranou instalaci nedokončil někdo cizí. Zprovozní to, co jsi nahrál: vytvoří schéma, naplní data,
-napíše tři konfigurace, zkontroluje se a **smaže se**.
+Upload the directory to the hosting, create an empty file `INSTALL_ALLOWED`
+in it (`touch INSTALL_ALLOWED`, or via FTP), open `install.php` in the browser
+and fill in the database access. Without that file the installer refuses to
+run — it is a safeguard so that a stranger cannot finish a freshly uploaded
+installation. It sets up what you uploaded: creates the schema, fills the
+data, writes three configurations, checks itself and **deletes itself**.
 
-Všechny tři vrstvy zůstanou pod jednou doménou, takže datové API je
-dosažitelné z internetu. Instalace o tom ví a nese o tom červený odznak
-(`UNSAFE_DEMO`). Pro vyzkoušení dobré, pro provoz ne.
+All three layers stay under one domain, so the data API is reachable from the
+internet. The installation knows and carries a red badge (`UNSAFE_DEMO`).
+Good for trying out, not for production.
 
-### `install.sh` — z příkazové řádky, do tří domén
+### `install.sh` — from the command line, onto three domains
 
 ```bash
-./install.sh --conf=nasazeni.conf
+./install.sh --conf=deploy.conf
 ```
 
-Tahle cesta rozkopíruje kód do tří docrootů, založí databázový účet, který
-umí **jen** `SELECT/INSERT/UPDATE/DELETE` (žádné DDL — aplikace za provozu
-nemá co měnit strukturu), zhasne `UNSAFE_DEMO`, vypne `FW_DEBUG` a vypíše
-direktivy pro Apache i nginx s doplněnými cestami. Přihlašovací údaje, se
-kterými zakládal schéma, se nikam nezapsají.
+This route copies the code into three docroots, creates a database account
+that can **only** `SELECT/INSERT/UPDATE/DELETE` (no DDL — the running app has
+no business changing the structure), turns off `UNSAFE_DEMO`, turns off
+`FW_DEBUG` and prints directives for Apache and nginx with the paths filled
+in. The credentials it used to create the schema are written nowhere.
 
-Bez argumentů vypíše, co všechno chce.
+`--help` prints everything it wants.
 
-### Požadavky
+### Requirements
 
 | | |
 |---|---|
-| PHP | **8.1** nebo novější |
-| `pdo_mysql` | povinné |
-| `curl` | povinné — BFF s ním volá API |
-| `redis` | volitelné; bez něj jdou sezení do MySQL. Nastavený a nedostupný Redis = 503, ne přepnutí na MySQL |
-| nchan | volitelné; bez něj jen nejde push |
+| PHP | **8.1** or newer |
+| `pdo_mysql` | required |
+| `curl` | required — the BFF calls the API with it |
+| `redis` | optional; without it sessions go to MySQL. A configured but unreachable Redis = 503, not a fallback to MySQL |
+| nchan | optional; without it there is no push (and no agent) |
 
 ---
 
-## Přihlášení
+## Logging in
 
-Admina s heslem zakládá instalák a heslo ti jednou vypíše. Ukázková konta
-mají heslo **prázdné**, tedy nepřihlašitelná — `password_verify()` proti
-prázdnému hashi vždycky selže, takže ze SQL souborů sama o sobě nevznikne
-žádná cesta dovnitř.
+The installer creates the admin with a password. The sample accounts have an
+**empty** password, so they cannot log in — `password_verify()` against an
+empty hash always fails, so the SQL files by themselves create no way in.
 
-Webový instalák umí na požádání nastavit heslo `demo` dvěma kontům:
+On request the web installer sets the password `demo` for two accounts:
 
-| konto | role | co smí |
+| account | role | may |
 |---|---|---|
-| `hlavata` | vedoucí půjčovny | půjčovat, vidět všechny výpůjčky, statistiku, **spravovat katalog** |
-| `novakova` | čtenářka | svoje výpůjčky a katalog, nic víc |
+| `hlavata` | head of the lending desk | rent, see all rentals, statistics, **manage the catalogue** |
+| `novakova` | reader | her own rentals and the catalogue, nothing more |
 
-`dvorak` je taky obsluha, ale `manage_books` nemá. Rozdíl proti Hlavaté je
-**jedno slovo v `us_acl`** a nic jiného — na tom je vidět, jak jsou role
-v téhle aplikaci udělané.
+`dvorak` is staff too, but does not have `manage_books`. The difference from
+`hlavata` is **one word in `us_acl`** and nothing else — that shows how roles
+are done in this app.
 
 ---
 
-## Co je kde
+## What is where
 
 ```
-app/          frontend nad šablonou Sneat (Bootstrap 5)
-              Nesahá na databázi ani na API. Zná jedinou adresu: BFF.
-  vendor/       podmnožina šablony, MIT — viz NOTICE
-  app.css       65 řádků: jen to, co šablona nemá
-bff/          řízení aplikace, mluví Waggle
-  fw.inc        KNIHOVNA — protokol; io.inc si načítá sám
-  io.inc        KNIHOVNA — hygiena vstupu a výstupu
-  index.php     jeden switch, jedna obrazovka na case
-  pages/        fragmenty HTML (13)
-  inc/          api_client.inc, session_cache.inc, ui.inc
-api/          datové API, jediná vrstva u databáze
+app/          frontend on the Sneat template (Bootstrap 5)
+              Touches neither the database nor the API. Knows one address: the BFF.
+  vendor/       a subset of the template, MIT — see NOTICE
+  app.css       only what the template does not have
+bff/          runs the application, speaks Waggle
+  fw.inc        LIBRARY — the protocol; loads io.inc itself
+  io.inc        LIBRARY — input and output hygiene
+  fw-chat.inc   LIBRARY, optional — the chat with the agent
+  index.php     one switch, one screen per case
+  pages/        HTML fragments
+  inc/          api_client.inc, session_cache.inc, push.inc, ui.inc
+api/          data API, the only layer at the database
   index.php     dispatcher
-  inc/io.inc    KNIHOVNA — táž hygiena vstupů, BEZ protokolu
+  inc/io.inc    LIBRARY — the same input hygiene, WITHOUT the protocol
   inc/          boot, session, throttle + api_books/rentals/users
-sql/          schéma, číselníky, 60 knih, 14 uživatelů, generátor historie
-cronjobs/      cleaner.php — úklid prošlých sezení a záznamů o pokusech
-install.php    instalace z webu (maže se po sobě)
-install.sh     instalace do tří domén
+mcp/          optional MCP server for the agent (docs/17)
+  fw-mcp.inc    LIBRARY
+  setup.inc     the only part the project writes
+  *.json        generated by tools/waggle-describe.php
+sql/          schema, lists, 60 books, 14 users, history generator
+cronjobs/     cleaner.php — cleaning up expired sessions, login attempts, agent conversations
+install.php   installation from the web (deletes itself)
+install.sh    installation onto three domains
 ```
 
-42 souborů, 360 kB. Výpůjčky se **generují** (`sql/gen-rentals.php`), takže
-v balíku nejsou — dvě stě tisíc řádků historie by ho utopilo.
+The rentals are **generated** (`sql/gen-rentals.php`), so they are not in the
+package — two hundred thousand rows of history would drown it.
 
 ---
 
-## Šablona
+## The template
 
-Frontend stojí na [Sneatu](https://github.com/themeselection/sneat-html-admin-template-free)
-(Bootstrap 5, MIT). Přibalena je **podmnožina**: bez jQuery, bez grafů
-a s ikonami oříznutými z 2429 na 23, tedy 1,3 MB místo 14.
+The frontend stands on [Sneat](https://github.com/themeselection/sneat-html-admin-template-free)
+(Bootstrap 5, MIT). A **subset** is bundled: no jQuery, no charts, and icons
+trimmed from 2429 to 23, i.e. 1.3 MB instead of 14.
 
-Fragmenty píšou rovnou bootstrapí markup — `card`, `table`, `form-control`,
-`badge bg-label-*`. Vyměnit šablonu znamená přepsat `bff/pages/*` a
-skořápku; aplikace, endpointy ani protokol se toho netýkají. Přesně to
-jsme udělali, když se holá verze měnila na tuhle.
+Fragments write Bootstrap markup directly — `card`, `table`, `form-control`,
+`badge bg-label-*`. Swapping the template means rewriting `bff/pages/*` and
+the shell; the application, the endpoints and the protocol are not affected.
+That is exactly what we did when the bare version changed to this one.
 
-**Vlastní styly mají předponu `fw-` a je to pravidlo, ne zvyk.** V jedné
-mezifázi se jmenovaly `.modal`, `.card`, `.badge`, `.btn` a `.menu`, tedy
-stejně jako bootstrapí, a fungovalo to jen díky pořadí načtení souborů:
-Bootstrap má `.modal { display: none }`, my `display: flex`. Stačilo
-prohodit dva řádky a zmizel by **každý dialog** bez chybové hlášky.
-Vlastního zbylo 65 řádků CSS — překryv, bubliny a sloupcový graf.
+**Our own styles carry the `fw-` prefix, and it is a rule, not a habit.** In
+one interim phase they were called `.modal`, `.card`, `.badge`, `.btn` and
+`.menu`, the same as Bootstrap's, and it worked only thanks to the load order:
+Bootstrap has `.modal { display: none }`, we have `display: flex`. Swapping
+two lines would make **every dialog** disappear without an error message.
 
-## Co je v tom naschvál
+## What is deliberate
 
-Tohle nejsou náhody a při úpravách to nechtěj „zjednodušit".
+These are not accidents; do not try to "simplify" them when changing things.
 
-**Tři vrstvy jdou vždy po HTTP.** I když běží na jednom stroji. Kdyby BFF
-sahalo na databázi, nedá se mezi ně dát jiné oprávnění a celé dělení je na
-ozdobu.
+**The three layers always talk over HTTP.** Even on one machine. If the BFF
+touched the database, no different permissions could be put between them and
+the whole split would be decoration.
 
-**Backendové API nenačítá `fw.inc`.** Waggle je protokol mezi BFF a
-prohlížečem; datové API o něm vědět nemá, jinak by se nedalo přepsat do
-Pythonu, aniž by se s ním tahal i ten protokol. Bere si z knihovny jediný
-soubor, `io.inc` — hygienu vstupů, kterou potřebuje stejně jako kdokoli
-jiný. Obojí v jednom procesu být nesmí: sdílejí jména.
+**The backend API does not load `fw.inc`.** Waggle is the protocol between
+the BFF and the browser; the data API must not know about it, otherwise it
+could not be rewritten in Python without dragging the protocol along. It takes
+one file from the library, `io.inc` — the input hygiene it needs like anyone
+else. Both must not be in one process: they share names.
 
-**Backend ověřuje sezení vždy, interně, u každého volání** kromě přihlášení.
-Nevěří BFF, že už to udělalo. Ověřuje to `session_require()` a je to krok 3
-z šesti, které má každý endpoint ve stejném pořadí:
+**The backend verifies the session always, internally, on every call**
+except login. It does not trust the BFF to have done it. `session_require()`
+does it, and it is step 3 of the six every endpoint has in the same order:
 
 ```
-1. vstupy   2. sémantika   3. sezení   4. oprávnění   5. práce   6. odpověď
+1. inputs   2. semantics   3. session   4. permission   5. work   6. answer
 ```
 
-Není to zvyk, je to podmínka. Jediná přípustná výjimka je ověření sezení
-společné pro celý modul API.
+It is not a habit, it is a condition. The only allowed exception is a session
+check shared by a whole API module.
 
-**BFF je bez stavu**, až na šedesátisekundovou cache bloku o přihlášeném
-člověku. Cache je jen proto, aby se `session_check` nevolal osmkrát za
-obrazovku. Zápisový dialog si ji vynutí přeskočit — otevřít formulář nad
-mrtvým sezením znamená, že člověk vyplní celou knihu a přijde o ni až při
-ukládání.
+**The BFF is stateless**, except for a sixty-second cache of the block about
+the logged-in person. The cache exists only so that `session_check` is not
+called eight times per screen. A writing dialog forces skipping it — opening a
+form over a dead session means the person fills in a whole book and loses it
+only when saving.
 
-**Kreslení není autorizace.** BFF se podle `may()` rozhoduje, co *nakreslit*.
-O tom, co se *smí*, rozhoduje `acl_require()` v datovém API — a rozhodne to i
-pro klienta, který BFF nikdy neviděl.
+**Drawing is not authorisation.** The BFF decides by `may()` what to *draw*.
+What is *allowed* is decided by `acl_require()` in the data API — and it
+decides that even for a client that has never seen the BFF.
 
-**Chyby jdou přes HTTP status.** 400 vyplnění, 401 sezení, 403 oprávnění,
-404 neexistuje, 429 příliš mnoho pokusů. Žádné `{"ok":false}` s dvěstěkou.
+**Errors go through the HTTP status.** 400 input, 401 session, 403
+permission, 404 does not exist, 429 too many attempts. No `{"ok":false}` with
+a 200.
 
-**Oprávnění jsou řádky v číselníku** `acls` plus `us_acl` jako seznam
-oddělený čárkami. Primitivní schválně: přehledné a bez jointů. `ep_user_save()`
-ukládá jen ta práva, která v číselníku opravdu jsou.
+**Permissions are rows in the `acls` list** plus `us_acl` as a
+comma-separated list. Primitive on purpose: clear and without joins.
+`ep_user_save()` stores only the rights that really are in the list.
 
-**Změna práv nebo hesla ruší otevřená sezení.** Blok v sezení nese práva
-z doby přihlášení, takže bez toho by odebrané právo platilo do odhlášení.
-`ep_user_save()` proto zavolá `session_store_kill_user()`; správci, který
-mění sám sebe, jen přepíše blok. Podrobně v
-[10 — Bezpečnost](../../docs/10-bezpecnost.md#změna-oprávnění-a-otevřená-sezení).
+**Changing rights or a password kills open sessions.** The block in a session
+carries the rights from login time, so without that a removed right would
+stay valid until logout. `ep_user_save()` therefore calls
+`session_store_kill_user()`; for an admin changing themselves it only
+rewrites the block. Details in
+[10 — Security](../../docs/en/10-security.md#changing-permissions-and-open-sessions).
 
-**Zápis říká záměr výslovně.** `book_save`, `genre_save` i `user_save`
-dostávají `op=insert|update` a server ověří, že si to s id neodporuje.
-Odvozovat záměr z přítomnosti id znamená, že ztracené id tiše založí
-duplikát — a odpoví `ok`.
+**A write states its intent explicitly.** `book_save`, `genre_save` and
+`user_save` get `op=insert|update` and the server verifies it does not
+contradict the id. Deriving intent from the presence of an id means a lost id
+silently creates a duplicate — and answers `ok`.
 
 ---
 
-## Úklid
+## Cleanup
 
 ```
-*/15 * * * * php /cesta/cronjobs/cleaner.php --api-config=/cesta/api/config.inc
+*/15 * * * * php /path/cronjobs/cleaner.php --api-config=/path/api/config.inc
 ```
 
-Maže prošlá sezení a staré záznamy o nezdařených přihlášeních. Bez toho to
-funguje dál, jen tabulky rostou.
+Deletes expired sessions, old records of failed logins and agent
+conversations older than a day. Without it everything keeps working, only the
+tables grow.
 
 ---
 
-## Na co si dát pozor
+## Watch out for
 
-**`UNSAFE_DEMO` se nevypíná v konfiguraci.** Ten příznak nastavil instalák,
-protože zjistil, že vrstvy nejsou oddělené. Přepnutím na `false` ten problém
-nezmizí, jen ta informace o něm. Chceš-li ho zhasnout právem, nasaď přes
-`install.sh`.
+**`UNSAFE_DEMO` is not turned off in the configuration.** The installer set
+the flag because it found the layers are not separated. Switching it to
+`false` does not make the problem go away, only the information about it. To
+turn it off rightfully, deploy with `install.sh`.
 
-**`FW_DEBUG` posílá podrobnosti o chybách do prohlížeče**, včetně cest na
-disku. Na provozu `false`.
+**`FW_DEBUG` sends error details to the browser**, including paths on disk.
+`false` in production.
 
-**Demo hesla jsou `demo`.** Pokud jsi instalaci nechal na internetu, zruš je.
+**The demo passwords are `demo`.** If you left the installation on the
+internet, remove them.
 
-**Generovaná data jsou hodnověrná, ne pravdivá.** Jsou tam výpůjčky po
-termínu, knihy, které se nikdy nevrátily, i čtenáři s osmi knihami
-najednou — aby bylo na čem zkoušet filtry a statistiku.
+**The generated data are plausible, not true.** There are overdue rentals,
+books that never came back and readers with eight books at once — so there is
+something to try the filters and statistics on.
 
 ---
 
-Licence Apache 2.0, stejně jako Waggle. Knihy v `sql/03-books.sql` jsou
-volná díla.
+Apache 2.0 licence, the same as Waggle. The books in `sql/03-books.sql` are
+public domain works.

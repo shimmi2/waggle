@@ -71,6 +71,11 @@ konkrétního endpointu.
 Pole z formuláře (`fd[i][sloupec]`, `vyber[]`) skalární gettery nepustí;
 na ně je `in_rows()`. Klíče řádků a sloupců jsou taky vstup od klienta.
 
+## Endpoint, který má vidět agent
+
+Od vydání 2.0. Postup a pravidla jsou ve skillu `waggle-ai` a v
+`docs/20-ai-endpointy.md`; přečti je, než endpoint pro agenta napíšeš.
+
 ## Co framework garantuje a co ne
 
 Garantuje **jen hygienu vstupu**: `in_str()` vrátí skalární string omezené
@@ -122,6 +127,16 @@ znamenají dvě překreslení a viditelné blikání.
 ```
 
 `data-fw` je celá klientská integrace. Žádný router, žádný build step.
+
+## Jazyk a dokumentace
+
+- Kód, komentáře a příklady jsou anglicky. Hlášku pro uživatele v knihovně
+  piš anglicky přes `fw_t()` / `Fw.t()` (klíčem je anglický text, proměnné
+  `{n}`) a přidej překlad do `fw-texts.inc` / `fw-texts.js` (blok podle jazyka). Texty pro model a do
+  konzole se nepřekládají.
+- Dokumentace je ve dvou jazycích: `docs/` česky, `docs/en/` anglicky,
+  tytéž kapitoly i nadpisy. Měníš-li jednu, změň v tomtéž kroku i druhou;
+  `php doc/build.php` při nesouladu skončí chybou a nic nezapíše.
 
 ## Než to prohlásíš za hotové
 

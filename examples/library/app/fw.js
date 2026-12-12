@@ -1,86 +1,93 @@
 /* =====================================================================
- *  fw.js — klientská část Waggle
+ *  fw.js — the client side of Waggle
  *  https://github.com/shimmi2/waggle
  *
  *  Copyright 2026 Tomáš Šimek
  *  SPDX-License-Identifier: Apache-2.0
- *  Plné znění licence: soubor LICENSE, nebo
+ *  Full licence text: the LICENSE file, or
  *  http://www.apache.org/licenses/LICENSE-2.0
  *
- *  Tři vrstvy, záměrně oddělené:
- *    transport  (fetch / v budoucnu WebSocket / lokální)  ->  dávky
- *    dispatch   (pořadí, guardy)                          ->  příkazy
- *    ops        (registr operací)                         ->  DOM
+ *  Three layers, deliberately separate:
+ *    transport  (fetch / WebSocket in the future / local)  ->  batches
+ *    dispatch   (ordering, guards)                         ->  commands
+ *    ops        (operation registry)                       ->  DOM
  *
- *  Celá cesta je async, aby šlo později vložit guard s dialogem
- *  ("máte neuložená data") bez přepisování dispatcheru.
+ *  The whole path is async so that a guard with a dialog ("you have
+ *  unsaved data") can be added later without rewriting the dispatcher.
  * ===================================================================== */
 (function (global) {
 'use strict';
 
 var RE_WORD  = /^[A-Za-z0-9_-]+$/;
-var FW_V     = 1;          // verze protokolu na drátě
-var RELEASE  = '1.10.2';    // vydání knihovny, mění se nezávisle na protokolu
+var FW_V     = 1;          // protocol version on the wire
+var RELEASE  = '2.0.0';    // library release, changes independently of the protocol
 
 var Fw = {
     release: RELEASE,
     cfg:     { bff: '../bff/', debug: false, channel: null, params: null,
                restore: true, deepLinks: false },
-    session: null,        // token; server ho mění příkazem {"op":"session"}
-    serial:  null,        // trvalá identifikace instalace v prohlížeči
-    ops:     {},          // registr operací
+    session: null,        // token; the server changes it with {"op":"session"}
+    serial:  null,        // persistent identification of the installation in the browser
+    ops:     {},          // operation registry
 
     /* ------------------------------------------------------------------
-     *  KDO SMÍ CO. Dispatcher dostane dávku čtyřmi cestami a každá má
-     *  jinou důvěryhodnost:
+     *  WHO MAY DO WHAT. The dispatcher gets batches four ways and each
+     *  has a different level of trust:
      *
-     *    response  odpověď na náš vlastní požadavek — plná důvěra
-     *    local     naše vlastní volání Fw.broadcast(…, includeSelf)
-     *    push      nchan; publikovat umí každý, kdo zná id kanálu
-     *    broadcast BroadcastChannel; poslat umí KAŽDÁ stránka na originu
+     *    response  the answer to our own request — full trust
+     *    local     our own call Fw.broadcast(…, includeSelf)
+     *    push      nchan; anyone who knows the channel id can publish
+     *    broadcast BroadcastChannel; ANY page on the origin can send
      *
-     *  Dřív se nerozlišovalo a dávka z cizí stránky měla stejnou moc jako
-     *  odpověď serveru. Proto tyhle dvě tabulky.
+     *  This used to be one level, so a batch from a foreign page had the
+     *  same power as a server response. Hence these two tables.
      *
-     *  V nepodepsané sadě schválně NENÍ html: innerHTML sice nespustí
-     *  <script>, ale <img src=x onerror=…> ano. html přes push nebo
-     *  broadcast je tedy spuštění kódu, ne kreslení.
+     *  html is deliberately NOT in the unsigned set: innerHTML does not
+     *  run <script>, but <img src=x onerror=…> does. html over push or
+     *  broadcast is therefore running code, not drawing.
      *
-     *  Rozšířit se dá přes Fw.init({access:…, accessSigned:…}); výchozí
-     *  hodnota je tady proto, aby chybějící konfigurace neotvírala dveře.
+     *  Extend with Fw.init({access:…, accessSigned:…}); the default lives
+     *  here so that a missing configuration does not open the door.
      * ---------------------------------------------------------------- */
     access: {
         response:  '*',
         local:     '*',
         push:      ['busy', 'notify', 'value', 'text', 'class', 'remove', 'debug', 'error'],
-        broadcast: ['value', 'text', 'class', 'notify']
+        broadcast: ['value', 'text', 'class', 'notify'],
+        agent:     []        // v2 messages are always signed, nothing may come this way
     },
-    /* Platný podpis dokazuje, že dávku vyrobil držitel klíče, tedy server.
-       Přesto tu NENÍ '*': push jde přes broker, takže odchycenou dávku lze
-       přehrát znovu. U kreslení je přehrání neškodné, u session by to byla
-       podvržená session — tedy přesně to, co zavíráme u broadcastu.
-       Kdo přehrání vyloučil jinak, rozšíří si to v config.js na '*'. */
+    /* A valid signature proves the batch was made by the key holder, i.e.
+       the server. Still there is NO '*' here: push goes through a broker,
+       so a captured batch can be replayed. Replaying drawing is harmless;
+       replaying session would be a forged session — exactly what we close
+       for broadcast. Whoever ruled out replay otherwise can extend this
+       to '*' in config.js. */
     accessSigned: {
         push:      ['html', 'append', 'remove', 'attr', 'value', 'text',
                     'class', 'busy', 'notify', 'debug', 'error'],
         broadcast: ['html', 'append', 'remove', 'attr', 'value', 'text',
-                    'class', 'busy', 'notify']
+                    'class', 'busy', 'notify'],
+        agent:     ['html', 'append', 'remove', 'attr', 'value', 'text',
+                    'class', 'busy', 'notify', 'debug', 'error', 'ai_info']
     },
-    guards:  [],          // async(cmd, ctx) -> false zruší příkaz (budoucí featura)
-    hooks:   { beforeReplace: [], afterReplace: [] },
+    /* Receiver of agent messages (protocol v2, docs/16). Set by fw-agent.js;
+       without it agent messages are dropped. */
+    onAgent: null,
+    guards:  [],          // async(cmd, ctx) -> false cancels the command (future feature)
+    hooks:   { beforeReplace: [], afterReplace: [], beforeSend: [], pushOpen: [] },
     _seq:    0
 };
 
 /* ---------------------------------------------------------------- DOM */
 
-/* Normalizace cíle: holé slovo = id, cokoli jiného = CSS selektor.
-   Vždy pracujeme se VŠEMI shodami, ne jen s první. */
+/* Target normalisation: a bare word = id, anything else = CSS selector.
+   We always work with ALL matches, not just the first one. */
 Fw.nodes = function (sel) {
     if (!sel) return [];
     var q = RE_WORD.test(sel) ? '#' + sel : sel, list;
     try { list = document.querySelectorAll(q); }
-    catch (e) { Fw.warn('neplatný selektor: ' + sel); return []; }
-    if (!list.length) Fw.warn('selektor nic nenašel: ' + sel);
+    catch (e) { Fw.warn('invalid selector: ' + sel); return []; }
+    if (!list.length) Fw.warn('selector matched nothing: ' + sel);
     return Array.prototype.slice.call(list);
 };
 
@@ -90,15 +97,15 @@ Fw.emit = function (hook, el) {
     for (var i = 0; i < h.length; i++) { try { h[i](el); } catch (e) { Fw.warn(e.message); } }
 };
 
-/* Jediné místo, kde se mění obsah prvku — sem se bude věšet
-   teardown/init cizích widgetů (AdminLTE). */
+/* The only place where element content changes — this is where
+   teardown/init of third-party widgets (AdminLTE) hooks in. */
 Fw.setHtml = function (el, html) {
     Fw.emit('beforeReplace', el);
     el.innerHTML = html;
     Fw.emit('afterReplace', el);
 };
 
-/* --------------------------------------------------------- REGISTR OPS */
+/* ------------------------------------------------------- OPS REGISTRY */
 
 Fw.register = function (op, fn) { Fw.ops[op] = fn; };
 
@@ -120,44 +127,46 @@ Fw.register('remove', function (c) {
     Fw.nodes(c.sel).forEach(function (el) { el.parentNode && el.parentNode.removeChild(el); });
 });
 
-/* Atributy, kterými se dá spustit kód. attr je kreslení, ne spouštění —
-   kdo chce spustit funkci, má na to call a její registraci. Platí pro
-   VŠECHNY transporty včetně odpovědi serveru, protože hodnota často
-   pochází od uživatele (web v profilu do href). attr a text jsou tedy
-   bezpečné i s cizími daty; html a append nejsou a nikdy nebyly.
+/* Attributes that can run code. attr is drawing, not running — whoever
+   wants to run a function has call and its registration. This applies
+   to ALL transports including the server response, because the value
+   often comes from a user (a website in a profile, into href). attr and
+   text are therefore safe even with foreign data; html and append are
+   not and never were.
 
-   U URL se schéma POVOLUJE, nezakazuje, a rozhoduje o něm parser
-   prohlížeče, ne náš regex. Dřív tu byl regex na javascript:, jenže
-   prohlížeč z URL vyhodí tabulátory a konce řádků kdekoli, takže
-   "java\tscript:" regexem prošlo a prohlížeč ho spustil. Vlastní regex
-   se s parserem rozejde vždycky; parser sám se sebou nikdy.
-   Seznam schválně nejde rozšířit — do atributu jde v praxi jen tohle. */
-var ATTR_ZAKAZANE = /^on/i;                              // onclick, onerror, …
+   For URLs the scheme is ALLOWED, not forbidden, and the browser's
+   parser decides, not our regex. There used to be a regex for
+   javascript:, but the browser strips tabs and newlines anywhere in a
+   URL, so "java\tscript:" passed the regex and the browser ran it. A
+   custom regex always drifts from the parser; the parser never drifts
+   from itself. The list deliberately cannot be extended — in practice
+   nothing else goes into an attribute. */
+var ATTR_FORBIDDEN = /^on/i;                              // onclick, onerror, …
 var ATTR_URL      = /^(href|src|action|formaction|xlink:href|data)$/i;
-var URL_SCHEMATA  = ['http:', 'https:', 'mailto:', 'tel:'];
+var URL_SCHEMES  = ['http:', 'https:', 'mailto:', 'tel:'];
 
-/* Relativní adresa (/x, ./x, #f, ?a=1) dostane schéma stránky, projde.
-   Nečitelná URL se zakazuje — selhat se má zavřeně. */
-function urlPovolena(v) {
-    try { return URL_SCHEMATA.indexOf(new URL(String(v), location.href).protocol) >= 0; }
+/* A relative address (/x, ./x, #f, ?a=1) gets the page's scheme and
+   passes. An unparsable URL is refused — fail closed. */
+function urlAllowed(v) {
+    try { return URL_SCHEMES.indexOf(new URL(String(v), location.href).protocol) >= 0; }
     catch (e) { return false; }
 }
 
 Fw.register('attr', function (c) {
-    var jm = String(c.name || '');
-    if (ATTR_ZAKAZANE.test(jm) || jm.toLowerCase() === 'srcdoc') {
-        Fw.warn('attr: atribut ' + jm + ' je zakázaný'); return;
+    var nm = String(c.name || '');
+    if (ATTR_FORBIDDEN.test(nm) || nm.toLowerCase() === 'srcdoc') {
+        Fw.warn('attr: attribute ' + nm + ' is not allowed'); return;
     }
-    if (c.value !== null && ATTR_URL.test(jm) && !urlPovolena(c.value)) {
-        Fw.warn('attr: nepovolené schéma v ' + jm); return;
+    if (c.value !== null && ATTR_URL.test(nm) && !urlAllowed(c.value)) {
+        Fw.warn('attr: scheme not allowed in ' + nm); return;
     }
     Fw.nodes(c.sel).forEach(function (el) {
-        if (c.value === null) el.removeAttribute(jm); else el.setAttribute(jm, c.value);
+        if (c.value === null) el.removeAttribute(nm); else el.setAttribute(nm, c.value);
     });
 });
 
-/* Text bez HTML. Chyběl, takže kdo chtěl bezpečně vypsat hodnotu, sáhl
-   po html — a tím pustil do stránky značky. */
+/* Text without HTML. It was missing, so whoever wanted to print a value
+   safely reached for html — and let markup into the page. */
 Fw.register('text', function (c) {
     Fw.nodes(c.sel).forEach(function (el) { el.textContent = c.content == null ? '' : String(c.content); });
 });
@@ -174,11 +183,12 @@ Fw.register('class', function (c) {
     });
 });
 
-/* Klíč pro uložení sezení. Jmenuje se podle ADRESY BFF, ne podle cesty
-   aplikace: dvě aplikace nad týmž BFF mají sdílet přihlášení (to je
-   žádoucí), dvě aplikace nad různými BFF ne — jinak token jedné odejde
-   do API druhé. Adresa se resolvuje na absolutní, aby '../bff/' ze dvou
-   různých cest dalo stejný klíč jen tehdy, když opravdu míří na totéž. */
+/* Storage key for the session. Named after the BFF ADDRESS, not the app
+   path: two apps on the same BFF should share the login (desired), two
+   apps on different BFFs should not — otherwise one's token goes to the
+   other's API. The address is resolved to absolute, so that '../bff/'
+   from two different paths gives the same key only when it really
+   points to the same place. */
 Fw.storeKey = function () {
     var u;
     try { u = new URL(Fw.cfg.bff, location.href).href; }
@@ -188,79 +198,97 @@ Fw.storeKey = function () {
 
 Fw.register('session', function (c) {
     Fw.session = c.value || null;
+    Fw.aiInfos = {};
     try {
         var k = Fw.storeKey();
         if (Fw.session) localStorage.setItem(k, Fw.session);
         else            localStorage.removeItem(k);
     } catch (e) {}
-    Fw.debug('session ' + (Fw.session ? 'nastavena' : 'zrušena'));
+    Fw.debug('session ' + (Fw.session ? 'set' : 'cleared'));
 });
 
-/* Do historie jde ADRESA, kterou poslal server, ne požadavek, který
-   odpověď vyvolal. Dřív se ukládalo ctx.fn: akce, která skončila
-   vykreslením obrazovky (do_delete propadne do case 'books'), se tak
-   zapsala sama sebe a tlačítko Zpět ji poslalo znovu — bez data-confirm.
-   Teď o tom, kam se smí vracet, rozhoduje jen server. */
+/* History gets the ADDRESS the server sent, not the request that caused
+   the response. It used to store ctx.fn: an action that ended by drawing
+   a screen (do_delete falls through into case 'books') recorded itself,
+   and the Back button sent it again — without data-confirm. Now only
+   the server decides where one may return. */
 Fw.register('history', function (c, ctx) {
-    if (!ctx || ctx.history === false) { Fw.debug('history přeskočena'); return; }
+    if (!ctx || ctx.history === false) { Fw.debug('history skipped'); return; }
     var t = Fw.parseTarget(c.url);
-    if (!t.fn) { Fw.warn('history: url bez function — ' + c.url); return; }
+    if (!t.fn) { Fw.warn('history: url without function — ' + c.url); return; }
     var st = { fw: { fn: t.fn, params: t.params } };
-    /* První obrazovka po init() záznam nepřidává, jen přepíše ten, na
-       kterém stránka stojí — jinak by po reloadu bylo Zpět o krok delší. */
+    /* The first screen after init() does not add an entry, it replaces the
+       one the page stands on — otherwise Back would be a step longer after
+       a reload. */
     if (ctx.history === 'replace') history.replaceState(st, '', c.url);
     else                           history.pushState(st, '', c.url);
 });
 
-/* call volá JEN to, co si aplikace sama zaregistrovala. Dřív se jméno
-   hledalo průchodem přes window, takže {"op":"call","fn":"eval"} spustil
-   cokoli — a přes fn:"Fw.register" šlo přepsat i registr operací. */
+/* What is visible in which window, told to the agent (docs/18). The user
+   does not see it; the chat appends it to the question. The info belongs
+   to what is drawn in the window, so it ends when the window is redrawn —
+   otherwise the agent would read about a screen that is no longer there.
+   Hence the order: html first, then ai_info. */
+Fw.aiInfos = {};
+Fw.register('ai_info', function (c) {
+    var t = c.info === null || c.info === undefined ? '' : typeof c.info === 'string' ? c.info : JSON.stringify(c.info);
+    if (t) Fw.aiInfos[c.win || 'main'] = t.slice(0, 4000); else delete Fw.aiInfos[c.win || 'main'];
+});
+Fw.aiInfo = function () {
+    return Object.keys(Fw.aiInfos).map(function (k) { return Fw.aiInfos[k]; }).join('\n');
+};
+Fw.on('beforeReplace', function (el) { if (el.id) delete Fw.aiInfos[el.id]; });
+
+/* call calls ONLY what the application registered itself. The name used
+   to be looked up through window, so {"op":"call","fn":"eval"} ran
+   anything — and fn:"Fw.register" could even overwrite the registry. */
 Fw.callable = {};
 
 Fw.register('call', function (c) {
     var fn = Fw.callable[c.fn];
-    if (typeof fn !== 'function') { Fw.warn('call: nepovolená funkce ' + c.fn); return; }
+    if (typeof fn !== 'function') { Fw.warn('call: function not allowed ' + c.fn); return; }
     return fn.apply(null, c.args || []);
 });
 
-/* Hlášení uživateli. kind: success | info | warning | error */
+/* Message to the user. kind: success | info | warning | error */
 Fw.register('notify', function (c) { Fw.notify(c.kind || 'info', c.message); });
 
-/* error je notify druhu 'error' s volitelným HTTP kódem. */
+/* error is a notify of kind 'error' with an optional HTTP code. */
 Fw.register('error', function (c) { Fw.notify('error', (c.code ? c.code + ': ' : '') + c.message); });
 Fw.register('debug', function (c) { Fw.debug(c.message, c.data); });
 
-/* ------------------------------------------------- ZANEPRÁZDNĚNO
+/* ------------------------------------------------- BUSY
 
-   Překryv „pracuji" nad libovolným prvkem. Na drátě jedna operace:
+   A "working" overlay over any element. One operation on the wire:
 
-       {"op":"busy","sel":"main","text":"Připravuji…"}
-       {"op":"busy","sel":"main","text":"Počítám…","pct":40}
-       {"op":"busy","sel":"main","state":"done","text":"Hotovo"}
+       {"op":"busy","sel":"main","text":"Preparing…"}
+       {"op":"busy","sel":"main","text":"Computing…","pct":40}
+       {"op":"busy","sel":"main","state":"done","text":"Done"}
        {"op":"busy","sel":"main","state":"off"}
 
-   Chybějící state znamená „běží". Chybějící pct znamená kolečko;
-   jakmile pct přijde, kolečko se promění v pruh — proto to nejsou dva
-   typy, ale jeden s volitelným číslem.
+   A missing state means "running". A missing pct means a spinner; once
+   pct arrives, the spinner turns into a bar — that is why these are not
+   two types but one with an optional number.
 
-   Rozděleno na dvě půlky ze stejného důvodu jako notify: Fw.busy je
-   řadič (účetnictví, prodlevy, úklid) a nepřepisuje se, Fw.busyRender
-   je vykreslení a přepsat se má. Projekt si tak nasadí vlastní vzhled,
-   aniž by musel znovu řešit, kdy se co objeví a zmizí.
+   Split in two halves for the same reason as notify: Fw.busy is the
+   controller (bookkeeping, delays, cleanup) and is not overridden,
+   Fw.busyRender is the drawing and is meant to be overridden. A project
+   can thus bring its own look without solving again when what appears
+   and disappears.
 
-   Tři věci, které tohle dělá a zvenčí by se dělaly špatně:
+   Three things this does that would be done badly from outside:
 
-   1. Jedno okno = jeden překryv. Volající proto může posílat
-      „připravuji / počítám / dokončuji" za sebou bez jakéhokoli stavu
-      na klientovi.
-   2. Cokoli jiného, co do toho okna přijde, překryv sundá. Hlídá se to
-      v Fw.apply, tedy v dispatcheru — a právě proto to patří dovnitř
-      frameworku a ne do projektu.
-   3. Prvních BUSY_DELAY ms se nekreslí nic. Když operace doběhne za
-      osminu vteřiny, problikne jen záblesk a ten působí hůř než nic. */
+   1. One window = one overlay. The caller can therefore send
+      "preparing / computing / finishing" in a row without any state
+      on the client.
+   2. Anything else that arrives into that window removes the overlay.
+      It is watched in Fw.apply, i.e. in the dispatcher — and that is
+      exactly why it belongs inside the framework, not the project.
+   3. Nothing is drawn for the first BUSY_DELAY ms. When an operation
+      finishes in an eighth of a second, a flash looks worse than nothing. */
 
-var BUSY_DELAY = 300;    // než se překryv vůbec ukáže
-var BUSY_DONE  = 700;    // jak dlouho svítí „hotovo", než zmizí
+var BUSY_DELAY = 300;    // before the overlay shows at all
+var BUSY_DONE  = 700;    // how long "done" stays before it disappears
 
 Fw._busy = [];
 
@@ -272,39 +300,39 @@ function busyDrop(r) {
     var i = Fw._busy.indexOf(r); if (i >= 0) Fw._busy.splice(i, 1);
 }
 
-/* Sundá překryv nad prvkem i nad čímkoli, co v něm leží. Volá se
-   z dispatcheru a z beforeReplace, takže překryv zmizí i tehdy, když
-   někdo překreslí celé okno. */
-/* Zruší překryv, kterého se dotklo překreslení uzlu `node`.
+/* Removes the overlay over the element and anything inside it. Called
+   from the dispatcher and from beforeReplace, so the overlay disappears
+   even when someone redraws the whole window. */
+/* Cancels an overlay touched by redrawing the node `node`.
  *
- *  Zásah se posuzuje OBĚMA směry. Dřív se koukalo jen dolů, na sebe
- *  a potomky — a to je málo: server běžně překresluje jen ČÁST té
- *  oblasti, nad kterou překryv visí. V demu tak zůstávalo kolečko viset
- *  po operaci, která doběhla za 150 ms: překryv byl nad #busy_zone,
- *  výsledek přišel do #busy_out uvnitř něj, zásah se nepoznal a
- *  naplánované kreslení se ve 300 ms provedlo do prázdna.
+ *  The hit is judged in BOTH directions. It used to look only down, at
+ *  itself and its children — and that is not enough: the server often
+ *  redraws only PART of the area the overlay hangs over. In the demo the
+ *  spinner stayed after an operation that finished in 150 ms: the overlay
+ *  was over #busy_zone, the result went into #busy_out inside it, the hit
+ *  was not recognised and the scheduled drawing ran into nothing at 300 ms.
  *
- *  Blik „hotovo" se nepřerušuje. Je to výslovné „ukaž na chvíli
- *  výsledek" a odpověď, která přijde hned po něm, ho nemá spolknout. */
+ *  The "done" flash is not interrupted. It explicitly says "show the
+ *  result for a moment", and a response right after it must not eat it. */
 Fw.busyClear = function (node) {
     for (var i = Fw._busy.length - 1; i >= 0; i--) {
         var r = Fw._busy[i];
         if (!r.host || !document.contains(r.host)) { busyDrop(r); continue; }
         if (!node) continue;
-        var zasah = r.host === node || node.contains(r.host) || r.host.contains(node);
-        if (zasah && !r.doneTimer) busyDrop(r);
+        var hit = r.host === node || node.contains(r.host) || r.host.contains(node);
+        if (hit && !r.doneTimer) busyDrop(r);
     }
 };
 
-/* Vykreslení. Přepsatelné — dostane hostitele, vlastní box a stav.
-   Box je prázdný jen při prvním volání; potom se jen aktualizuje. */
+/* Drawing. Overridable — gets the host, its own box and the state.
+   The box is empty only on the first call; after that it is updated. */
 Fw.busyRender = function (host, box, st) {
     var bar = box.querySelector('.fw-busy-bar'), spin = box.querySelector('.fw-busy-spin'),
         txt = box.querySelector('.fw-busy-text');
     if (!txt) {
-        /* Obsah je ve vnitřním pásu, ne přímo v překryvu — viz .fw-busy-in
-           v busyStyle(). Ten pás se drží ve viditelné části i u divu
-           vyššího, než je obrazovka. */
+        /* The content sits in an inner strip, not directly in the overlay —
+           see .fw-busy-in in busyStyle(). The strip stays in the visible
+           part even for a div taller than the screen. */
         box.innerHTML = '<div class="fw-busy-in">'
                       + '<div class="fw-busy-spin"></div>'
                       + '<div class="fw-busy-track"><div class="fw-busy-bar"></div></div>'
@@ -314,15 +342,15 @@ Fw.busyRender = function (host, box, st) {
         spin = box.querySelector('.fw-busy-spin');
         txt  = box.querySelector('.fw-busy-text');
     }
-    var mapct = typeof st.pct === 'number';
-    spin.style.display = mapct ? 'none' : 'block';
-    box.querySelector('.fw-busy-track').style.display = mapct ? 'block' : 'none';
-    if (mapct) bar.style.width = Math.max(0, Math.min(100, st.pct)) + '%';
+    var hasPct = typeof st.pct === 'number';
+    spin.style.display = hasPct ? 'none' : 'block';
+    box.querySelector('.fw-busy-track').style.display = hasPct ? 'block' : 'none';
+    if (hasPct) bar.style.width = Math.max(0, Math.min(100, st.pct)) + '%';
     txt.textContent = st.text || '';
     box.className = 'fw-busy' + (st.state === 'done' ? ' fw-busy-done' : '');
 };
 
-/* Řadič. sel = cíl, st = {text, pct, state}. */
+/* Controller. sel = target, st = {text, pct, state}. */
 Fw.busy = function (sel, st) {
     st = st || {};
     var hosts = Fw.nodes(sel || 'main');
@@ -334,7 +362,7 @@ Fw.busy = function (sel, st) {
         if (st.state === 'off') { if (r) busyDrop(r); return; }
 
         if (st.state === 'done') {
-            /* Nic se nestihlo ukázat -> nic neblikne. */
+            /* Nothing had time to show -> nothing flashes. */
             if (!r || !r.box) { if (r) busyDrop(r); return; }
             clearTimeout(r.timer);
             Fw.busyRender(host, r.box, { text: st.text, pct: st.pct, state: 'done' });
@@ -347,18 +375,18 @@ Fw.busy = function (sel, st) {
             r = { host: host, box: null, timer: null, doneTimer: null, prevPos: null, st: {} };
             Fw._busy.push(r);
         }
-        /* Text a procenta se slučují, aby šlo poslat jen nové pct
-           a text zůstal viset. */
+        /* Text and percent are merged, so that only a new pct can be sent
+           and the text stays. */
         if (st.text !== undefined) r.st.text = st.text;
         if (st.pct  !== undefined) r.st.pct  = st.pct;
 
         if (r.box) { Fw.busyRender(host, r.box, r.st); return; }
-        if (r.timer) return;                       // čeká se na prodlevu
+        if (r.timer) return;                       // waiting for the delay
 
         r.timer = setTimeout(function () {
             r.timer = null;
             if (!document.contains(host)) { busyDrop(r); return; }
-            /* Překryv se kotví k hostiteli, ten proto nesmí být static. */
+            /* The overlay is anchored to the host, so the host must not be static. */
             var pos = getComputedStyle(host).position;
             if (pos === 'static') { r.prevPos = host.style.position; host.style.position = 'relative'; }
             r.box = document.createElement('div');
@@ -371,28 +399,29 @@ Fw.busy = function (sel, st) {
 
 Fw.register('busy', function (c) { Fw.busy(c.sel, c); });
 
-/* Překreslení obsahu prvku překryv ruší. Pokrývá html i url, protože
-   obojí jde přes Fw.setHtml. */
+/* Redrawing the element's content cancels the overlay. Covers both html
+   and url, because both go through Fw.setHtml. */
 Fw.on('beforeReplace', function (el) { Fw.busyClear(el); });
 
-/* Výchozí vzhled. Vloží se jednou a projekt ho může přebít vlastním
-   CSS — třídy jsou stabilní součást rozhraní. */
+/* Default look. Inserted once and the project can override it with its
+   own CSS — the classes are a stable part of the interface. */
 Fw.busyStyle = function () {
     if (document.getElementById('fw_busy_css')) return;
     var st = document.createElement('style');
     st.id = 'fw_busy_css';
     st.textContent =
-      /* Překryv kryje celý prvek, ALE obsah sedí ve vnitřním pásu, který
-         je position:sticky. U divu vyššího než obrazovka by jinak text
-         přistál v jeho geometrickém středu, tedy klidně mimo výřez —
-         uživatel by koukal na rozostřenou plochu bez jediné informace.
+      /* The overlay covers the whole element, BUT the content sits in an
+         inner strip that is position:sticky. For a div taller than the
+         screen the text would otherwise land in its geometric centre,
+         possibly outside the viewport — the user would look at a blurred
+         area without a single piece of information.
 
-         Sticky to řeší bez toho, aby framework musel cokoli měřit:
-         prohlížeč sám drží pás u horní hrany výřezu a zároveň ho nepustí
-         mimo překryv. Když je div kratší než obrazovka, min() vrátí 100 %
-         a chová se to jako dřív — vycentrováno v divu. Když je delší,
-         vrátí výšku obrazovky a centruje se v tom, co je vidět.
-         Žádné počítání scrollu, žádný resize listener. */
+         Sticky solves it without the framework measuring anything: the
+         browser keeps the strip at the top of the viewport and does not
+         let it leave the overlay. When the div is shorter than the screen,
+         min() returns 100 % and it behaves as before — centred in the div.
+         When it is taller, it returns the screen height and centres in
+         what is visible. No scroll maths, no resize listener. */
       '.fw-busy{position:absolute;inset:0;z-index:1050;'
     + 'background:rgba(255,255,255,.72);backdrop-filter:blur(1px);'
     + 'font:500 14px/1.4 system-ui,sans-serif;color:#333}'
@@ -418,7 +447,7 @@ Fw.busyStyle = function () {
 
 /* ----------------------------------------------------------- DISPATCH */
 
-/* Smí tenhle příkaz přijít touhle cestou? */
+/* May this command come this way? */
 Fw.allowed = function (op, ctx) {
     var t = (ctx && ctx.origin) || 'response';
     var list = (ctx && ctx.signed && Fw.accessSigned[t] !== undefined)
@@ -429,9 +458,9 @@ Fw.allowed = function (op, ctx) {
 
 Fw.apply = function (cmd, ctx) {
     var fn = Fw.ops[cmd.op];
-    if (!fn) { Fw.warn('neznámá operace: ' + cmd.op); return Promise.resolve(); }
+    if (!fn) { Fw.warn('unknown operation: ' + cmd.op); return Promise.resolve(); }
     if (!Fw.allowed(cmd.op, ctx)) {
-        Fw.warn('operace ' + cmd.op + ' není povolena z ' + ((ctx && ctx.origin) || '?'));
+        Fw.warn('operation ' + cmd.op + ' not allowed from ' + ((ctx && ctx.origin) || '?'));
         return Promise.resolve();
     }
     var chain = Promise.resolve(true);
@@ -439,24 +468,25 @@ Fw.apply = function (cmd, ctx) {
         chain = chain.then(function (ok) { return ok === false ? false : g(cmd, ctx); });
     });
     return chain.then(function (ok) {
-        if (ok === false) { Fw.debug('guard zrušil ' + cmd.op); return; }
-        /* Přijde-li do okna cokoli jiného než busy, překryv končí. Tohle
-           je ten důvod, proč busy patří do frameworku: zvenčí by se to
-           dalo udělat jen opičí záplatou na Fw.ops.*. */
+        if (ok === false) { Fw.debug('guard cancelled ' + cmd.op); return; }
+        /* If anything other than busy arrives into the window, the overlay
+           ends. This is why busy belongs in the framework: from outside
+           it could only be done by monkey-patching Fw.ops.*. */
         if (cmd.op !== 'busy' && cmd.sel && Fw._busy.length)
             Fw.nodes(cmd.sel).forEach(function (el) { Fw.busyClear(el); });
         return fn(cmd, ctx);
     });
 };
 
-/* Příkazy se aplikují STRIKTNĚ v pořadí pole — session musí platit
-   dřív, než se odpálí fetch fragmentu za ní. */
+/* Commands are applied STRICTLY in array order — the session must be
+   valid before the fragment fetch after it fires. */
 Fw.dispatch = function (batch, ctx) {
-    if (!batch || !Array.isArray(batch.cmds)) { Fw.warn('dávka bez pole cmds'); return Promise.resolve(); }
-    /* Verze protokolu se čte. Dokud se nečetla, bylo verzování jen na
-       papíře a dávka z budoucí verze by se tiše provedla napůl. */
+    if (!batch || !Array.isArray(batch.cmds)) { Fw.warn('batch without a cmds array'); return Promise.resolve(); }
+    /* The protocol version is read. Until it was, versioning existed only
+       on paper and a batch from a future version would run half-way
+       silently. */
     if (batch.v !== undefined && batch.v !== FW_V) {
-        Fw.error('Neznámá verze protokolu: ' + batch.v);
+        Fw.error(Fw.t('Unknown protocol version: {v}', { v: batch.v }));
         return Promise.resolve();
     }
     var cmds = batch.cmds;
@@ -465,16 +495,16 @@ Fw.dispatch = function (batch, ctx) {
     }, Promise.resolve());
 };
 
-/* Lokálně generovaná dávka — stejná cesta jako ze sítě. */
+/* A locally generated batch — the same path as from the network. */
 Fw.local = function (cmds) {
     return Fw.dispatch({ v: FW_V, cmds: cmds }, { origin: 'local', seq: ++Fw._seq });
 };
 
-/* ------------------------------------------------------- MEZI OKNY */
+/* ---------------------------------------------------- BETWEEN WINDOWS */
 
-/* Třetí transport vedle fetch a (budoucího) push. Stejné dávky, stejný
-   dispatcher — liší se jen ctx.origin. Prohlížeč zprávu nedoručí zpět
-   odesílateli, takže nemůže vzniknout smyčka. */
+/* The third transport next to fetch and (future) push. Same batches,
+   same dispatcher — only ctx.origin differs. The browser does not
+   deliver the message back to the sender, so no loop can arise. */
 
 Fw.channel = null;
 
@@ -485,53 +515,55 @@ Fw.openChannel = function (name) {
     Fw.channel.onmessage = function (ev) {
         Fw.dispatch(ev.data, { origin: 'broadcast', seq: ++Fw._seq });
     };
-    Fw.debug('kanál mezi okny: ' + name);
+    Fw.debug('window channel: ' + name);
 };
 
-/* Rozešle dávku do ostatních oken. includeSelf=false = jen ostatním. */
+/* Sends the batch to the other windows. includeSelf=false = others only. */
 Fw.broadcast = function (cmds, includeSelf) {
     var batch = { v: FW_V, cmds: cmds };
     if (Fw.channel) Fw.channel.postMessage(batch);
-    else Fw.warn('broadcast bez otevřeného kanálu');
+    else Fw.warn('broadcast without an open channel');
     return includeSelf === false ? Promise.resolve()
                                  : Fw.dispatch(batch, { origin: 'local', seq: ++Fw._seq });
 };
 
 /* ------------------------------------------------------ PUSH (SSE) */
 
-/* Čtvrtý transport. Server o něm rozhoduje příkazem subscribe, takže
-   aplikace nepotřebuje žádnou konfiguraci — přihlášení odběr zapne,
-   odhlášení ho zruší.
+/* The fourth transport. The server decides on it with the subscribe
+   command, so the app needs no configuration — login turns the
+   subscription on, logout turns it off.
 
-   EventSource neumí posílat vlastní hlavičky, proto token jde v URL.
-   Musí to být jednoúčelový token, nikdy session. Znovupřipojení po
-   výpadku řeší EventSource sám, včetně Last-Event-ID. */
+   EventSource cannot send custom headers, so the token goes in the URL.
+   It must be a single-purpose token, never the session. Reconnecting
+   after an outage is handled by EventSource itself, including
+   Last-Event-ID. */
 
 Fw.subs = {};                      // name -> EventSource
 
 Fw.subscribe = function (name, url, token, key) {
-    if (!name || !url) { Fw.warn('subscribe bez name/url'); return; }
+    if (!name || !url) { Fw.warn('subscribe without name/url'); return; }
     Fw.unsubscribe(name);
-    /* Klíč je NĚCO JINÉHO než token kanálu. Token je jméno kanálu, zná ho
-       každý, kdo do něj smí publikovat. Klíč jde jen touhle cestou, tedy
-       odpovědí serveru, a kanálem nikdy neprojde — proto jím podepsanou
-       dávku nevyrobí ani ten, kdo id kanálu zná. */
+    /* The key is SOMETHING ELSE than the channel token. The token is the
+       channel name, known to anyone allowed to publish into it. The key
+       comes only this way, i.e. in a server response, and never passes
+       through the channel — so even someone who knows the channel id
+       cannot forge a signed batch. */
     Fw.subKeys[name] = key || null;
-    if (typeof EventSource === 'undefined') { Fw.warn('EventSource není k dispozici'); return; }
+    if (typeof EventSource === 'undefined') { Fw.warn('EventSource is not available'); return; }
 
     var u = url + (url.indexOf('?') < 0 ? '?' : '&') + 'token=' + encodeURIComponent(token || '');
     var es;
     try { es = new EventSource(u); }
-    catch (e) { Fw.warn('subscribe "' + name + '" selhal: ' + e.message); return; }
+    catch (e) { Fw.warn('subscribe "' + name + '" failed: ' + e.message); return; }
 
     es.onmessage = function (ev) { Fw.line(ev.data, { origin: 'push', sub: name, seq: ++Fw._seq }); };
-    /* poznámka: ověření podpisu dělá Fw.line, podle ctx.sub */
-    es.onopen    = function () { Fw.debug('push "' + name + '" připojen'); };
-    es.onerror   = function () { Fw.debug('push "' + name + '" přerušen, EventSource se připojí sám'); };
+    /* note: signature verification is done by Fw.line, based on ctx.sub */
+    es.onopen    = function () { Fw.debug('push "' + name + '" connected'); Fw.emit('pushOpen', name); };
+    es.onerror   = function () { Fw.debug('push "' + name + '" interrupted, EventSource reconnects by itself'); };
     Fw.subs[name] = es;
 };
 
-Fw.subKeys = {};        // jméno odběru -> klíč pro ověření podpisu
+Fw.subKeys = {};        // subscription name -> key for signature verification
 
 Fw.unsubscribe = function (name) {
     delete Fw.subKeys[name];
@@ -539,14 +571,14 @@ Fw.unsubscribe = function (name) {
     if (!es) return;
     es.close();
     delete Fw.subs[name];
-    Fw.debug('push "' + name + '" odpojen');
+    Fw.debug('push "' + name + '" disconnected');
 };
 
 Fw.register('subscribe', function (c) { Fw.subscribe(c.name, c.url, c.token, c.key); });
 
 Fw.register('unsubscribe', function (c) {
     if (c.name) { Fw.unsubscribe(c.name); return; }
-    Object.keys(Fw.subs).forEach(function (n) { Fw.unsubscribe(n); });   // bez name = všechny
+    Object.keys(Fw.subs).forEach(function (n) { Fw.unsubscribe(n); });   // without name = all
 });
 
 /* ---------------------------------------------------------- TRANSPORT */
@@ -562,18 +594,21 @@ Fw.send = function (fn, params, opts) {
     opts = opts || {};
     var body = (params instanceof FormData) ? params : Fw.toFormData(params);
     body.set('function', fn);
-    /* Parametry aplikace se přidají ke každému požadavku (skin, tenant, jazyk). */
+    Fw.emit('beforeSend', { fn: fn, params: body, opts: opts });
+    /* Application parameters are added to every request (skin, tenant, language). */
     for (var pk in Fw.cfg.params) if (!body.has(pk)) body.set(pk, Fw.cfg.params[pk]);
+    if (Fw.lang && !body.has('fw_lang')) body.set('fw_lang', Fw.lang);
     var ctx = { origin: 'response', seq: ++Fw._seq, fn: fn,
                 params: Fw.fromFormData(body),
                 history: opts.history === undefined ? true : opts.history };
     Fw.debug('-> ' + fn, ctx.params);
     return fetch(Fw.cfg.bff, { method: 'POST', body: body, headers: Fw.headers(),
-                               credentials: 'same-origin' })
+                               credentials: 'same-origin', signal: opts.signal })
         .then(function (res) {
             var ct = res.headers.get('content-type') || '';
-            /* Chybový stav s NDJSON tělem nese příkaz error -> čti ho normálně.
-               Cokoli jiného (500 z webserveru, HTML chybovka) ohlas jako text. */
+            /* An error status with an NDJSON body carries an error command -> read it
+               normally. Anything else (500 from the web server, an HTML error
+               page) is reported as text. */
             if (ct.indexOf('ndjson') < 0 || !res.body)
                 return res.text().then(function (t) {
                     if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + t.slice(0, 300));
@@ -581,11 +616,15 @@ Fw.send = function (fn, params, opts) {
                 });
             return Fw.readStream(res.body, ctx);
         })
-        .catch(function (e) { Fw.error('Spojení se serverem selhalo: ' + e.message); });
+        .catch(function (e) {
+            /* Cut on purpose (opts.signal), or the caller handles it (opts.quiet). */
+            if (e.name === 'AbortError' || opts.quiet) { Fw.debug('connection ended: ' + e.message); return; }
+            Fw.error(Fw.t('Connection to the server failed: {error}', { error: e.message }));
+        });
 };
 
-/* Čtečka NDJSON. Stejná pro HTTP odpověď i pro budoucí WebSocket —
-   transport se změní, dispatcher ne. */
+/* NDJSON reader. The same for an HTTP response and a future WebSocket —
+   the transport changes, the dispatcher does not. */
 Fw.readStream = function (stream, ctx) {
     var reader = stream.getReader(), dec = new TextDecoder(), buf = '';
     function step() {
@@ -603,20 +642,20 @@ Fw.readStream = function (stream, ctx) {
     return step();
 };
 
-/* Nestreamovaný text -> rozseká na řádky a prožene stejnou cestou. */
+/* Non-streamed text -> split into lines and run the same way. */
 Fw.text = function (txt, ctx) {
     return String(txt).split('\n').reduce(function (p, l) {
         return p.then(function () { return Fw.line(l, ctx); });
     }, Promise.resolve());
 };
 
-/* Umí tenhle prohlížeč podpis vůbec ověřit? crypto.subtle je jen
-   v zabezpečeném kontextu (https, localhost) — na http:// chybí. */
+/* Can this browser verify a signature at all? crypto.subtle exists only
+   in a secure context (https, localhost) — it is missing on http://. */
 Fw.canVerify = function () {
     return typeof crypto !== 'undefined' && !!crypto.subtle && typeof TextEncoder !== 'undefined';
 };
 
-/* Ověření podpisu dávky. Vrací promise, protože WebCrypto je asynchronní. */
+/* Batch signature verification. Returns a promise, WebCrypto is async. */
 Fw.verify = function (key, data, sigHex) {
     var c = Fw.canVerify() && crypto.subtle;
     if (!key || !sigHex || !c) return Promise.resolve(false);
@@ -628,7 +667,7 @@ Fw.verify = function (key, data, sigHex) {
                 return ('0' + b.toString(16)).slice(-2);
             }).join('');
             if (hex.length !== sigHex.length) return false;
-            var r = 0;                                   // porovnání bez předčasného konce
+            var r = 0;                                   // comparison without an early exit
             for (var i = 0; i < hex.length; i++) r |= hex.charCodeAt(i) ^ sigHex.charCodeAt(i);
             return r === 0;
         })
@@ -640,74 +679,106 @@ Fw.line = function (line, ctx) {
     if (!line) return Promise.resolve();
     var batch;
     try { batch = JSON.parse(line); }
-    catch (e) { Fw.error('Neplatná odpověď serveru'); Fw.debug('parse fail', line); return Promise.resolve(); }
+    catch (e) { Fw.error(Fw.t('Invalid server response')); Fw.debug('parse fail', line); return Promise.resolve(); }
 
-    /* Podepsaná dávka: cmds přišly jako řetězec v p, podepsaný je právě on.
+    /* Signed batch: cmds arrived as a string in p, and that string is what
+       is signed.
 
-       Dvě různá selhání, dvě různé odpovědi:
-         - podpis NEJDE ověřit (http:// bez crypto.subtle, nebo klíč
-           nedorazil) — dávka propadne na NEPODEPSANOU sadu. Nic tím
-           neotevřeme: tutéž sadu dostane kdokoli i bez podpisu.
-         - podpis NESEDÍ — dávka je podvržená nebo pokažená, zahodí se.
-       Dřív se zahazovalo v obou případech, takže na http:// zmizel
-       každý podepsaný push beze stopy, ačkoli dokumentace slibovala
-       propadnutí. */
+       Two different failures, two different responses:
+         - the signature CANNOT be verified (http:// without crypto.subtle,
+           or the key did not arrive) — the batch falls back to the UNSIGNED
+           set. Nothing is opened by that: anyone gets the same set without
+           a signature.
+         - the signature DOES NOT MATCH — the batch is forged or broken and
+           is dropped.
+       Both used to be dropped, so on http:// every signed push vanished
+       without a trace, although the docs promised the fallback. */
     if (batch && typeof batch.p === 'string') {
-        var klic = (ctx && ctx.sub) ? Fw.subKeys[ctx.sub] : null;
-        if (!klic || !Fw.canVerify()) {
+        var subKey = (ctx && ctx.sub) ? Fw.subKeys[ctx.sub] : null;
+        /* An array in p is a v1 batch, an object is an agent message (v2). The
+           INSIDE decides: the outer v is not signed, so nothing is allowed
+           based on it. */
+        var inner;
+        try { inner = JSON.parse(batch.p); } catch (e) {}
+        if (inner && typeof inner === 'object' && !Array.isArray(inner))
+            return Fw.agentLine(subKey, batch, inner, ctx);
+        if (!subKey || !Fw.canVerify()) {
             var nc;
             try { nc = JSON.parse(batch.p); }
-            catch (e) { Fw.error('Neplatná odpověď serveru'); return Promise.resolve(); }
-            Fw.debug('<- podepsaná dávka bez ověření, jako nepodepsaná (' + nc.length + ' příkazů)', nc);
+            catch (e) { Fw.error(Fw.t('Invalid server response')); return Promise.resolve(); }
+            Fw.debug('<- signed batch without verification, treated as unsigned (' + nc.length + ' commands)', nc);
             return Fw.dispatch({ v: batch.v, cmds: nc }, ctx);
         }
-        return Fw.verify(klic, batch.p, batch.sig).then(function (ok) {
-            if (!ok) { Fw.warn('dávka s neplatným podpisem zahozena'); return; }
+        return Fw.verify(subKey, batch.p, batch.sig).then(function (ok) {
+            if (!ok) { Fw.warn('batch with an invalid signature dropped'); return; }
             var cmds;
             try { cmds = JSON.parse(batch.p); }
-            catch (e) { Fw.error('Neplatná odpověď serveru'); return; }
+            catch (e) { Fw.error(Fw.t('Invalid server response')); return; }
             var c2 = {}; for (var k in ctx) c2[k] = ctx[k];
             c2.signed = true;
-            Fw.debug('<- podepsaná dávka (' + cmds.length + ' příkazů)', cmds);
+            Fw.debug('<- signed batch (' + cmds.length + ' commands)', cmds);
             return Fw.dispatch({ v: batch.v, cmds: cmds }, c2);
         });
     }
 
-    Fw.debug('<- dávka (' + (batch.cmds || []).length + ' příkazů)', batch);
+    Fw.debug('<- batch (' + (batch.cmds || []).length + ' commands)', batch);
     return Fw.dispatch(batch, ctx);
 };
 
-/* Fragment stažený přímo (op:url). Session posílá klient sám —
-   proto na serveru neexistuje žádné append_session. */
-/* Fragment se tahá JEN z vlastního původu. Dřív šly hlavičky X-App-Session
-   a X-App-Serial na jakoukoli adresu, takže stačilo, aby cizí server povolil
-   preflight, a měl token. A odpověď cizího serveru se navíc vkládala
-   innerHTML. Když dám příkaz něco nahrát, tak z vlastního serveru. */
+/* Agent message. Unlike a v1 batch there is no fallback to the unsigned
+   set: if the signature cannot be verified, the whole message is dropped.
+
+   Messages wait for each other. Signing a large message takes longer
+   than a small one, so in parallel the second could overtake the first. */
+Fw._agentChain = Promise.resolve();
+Fw.agentLine = function (subKey, batch, msg, ctx) {
+    if (!Fw.onAgent || !subKey || !Fw.canVerify() || !ctx || ctx.origin !== 'push') {
+        Fw.warn('agent message dropped: ' + (!Fw.onAgent ? 'fw-agent.js missing' :
+                !subKey ? 'channel has no key' : !Fw.canVerify() ? 'signature cannot be verified without HTTPS' : 'did not arrive by push'));
+        return Promise.resolve();
+    }
+    return Fw._agentChain = Fw._agentChain.then(function () {
+        return Fw.verify(subKey, batch.p, batch.sig);
+    }).then(function (ok) {
+        if (!ok) { Fw.warn('agent message with an invalid signature dropped'); return; }
+        Fw.debug('<- agent message', msg);
+        Fw.onAgent(msg, { origin: 'agent', signed: true, sub: ctx.sub, seq: ctx.seq });
+    }).catch(function (e) { Fw.warn('agent message: ' + e.message); });
+};
+
+/* A fragment fetched directly (op:url). The client sends the session
+   itself — that is why the server has no append_session. */
+/* Fragments are fetched ONLY from our own origin. The X-App-Session and
+   X-App-Serial headers used to go to any address, so a foreign server
+   only had to allow the preflight to get the token. And the foreign
+   response was inserted with innerHTML on top. If I am told to load
+   something, it is from our own server. */
 Fw.fragment = function (url) {
     var abs;
     try { abs = new URL(url, location.href); }
-    catch (e) { Fw.error('url: neplatná adresa'); return Promise.resolve(''); }
+    catch (e) { Fw.error(Fw.t('Invalid fragment address')); return Promise.resolve(''); }
     if (abs.origin !== location.origin) {
-        Fw.error('url: cizí původ odmítnut (' + abs.origin + ')');
+        Fw.error(Fw.t('Fragment from a foreign origin refused ({origin})', { origin: abs.origin }));
         return Promise.resolve('');
     }
     return fetch(abs.href, { headers: Fw.headers(), credentials: 'same-origin' })
         .then(function (r) {
-            if (!r.ok) throw new Error('HTTP ' + r.status + ' při načítání ' + url);
+            if (!r.ok) throw new Error(Fw.t('HTTP {status} while loading {url}', { status: r.status, url: url }));
             return r.text();
         })
         .catch(function (e) { Fw.error(e.message); return ''; });
 };
 
-/* Vyprázdní okno. Totéž co operace html s prázdným obsahem, jen bez
-   cesty na server — pro čistě klientské zavření komponenty. */
+/* Empties a window. The same as the html operation with empty content,
+   just without a trip to the server — for purely client-side closing
+   of a component. */
 Fw.clear = function (sel) {
     Fw.nodes(sel).forEach(function (el) { Fw.setHtml(el, ''); });
 };
 
-/* -------------------------------------------------------- UDÁLOSTI */
+/* ---------------------------------------------------------- EVENTS */
 
-/* Parsuje "#?function=aaa&x=1" i "function=aaa&x=1". */
+/* Parses "#?function=aaa&x=1" as well as "function=aaa&x=1". */
 Fw.parseTarget = function (s) {
     s = String(s || '');
     var i = s.indexOf('?');
@@ -717,44 +788,46 @@ Fw.parseTarget = function (s) {
     return out;
 };
 
-/* data-busy="text" — překryv po dobu požadavku. Tohle NEPOTŘEBUJE
-   server ani push: prohlížeč sám ví, že odeslal a čeká. Pokrývá tím
-   ten nejčastější případ („strpení prosím, kompletuji data") bez
-   jediného řádku navíc na straně BFF a bez jakékoli infrastruktury.
+/* data-busy="text" — an overlay for the duration of the request. This
+   needs NEITHER the server NOR push: the browser itself knows it sent
+   something and is waiting. It covers the most common case ("please
+   wait, assembling data") without a single extra line in the BFF and
+   without any infrastructure.
 
-   Operace busy je pro to druhé: průběh, který zná JEN server —
-   procenta, fáze, počty. Ty se pushnout musí.
+   The busy operation is for the other case: progress that ONLY the
+   server knows — percent, phases, counts. That has to be pushed.
 
-   Cíl je data-busy-sel, jinak main. Úklid řeší dispatcher ve chvíli,
-   kdy do okna dorazí odpověď; state=off za promise je jen pojistka
-   pro případ, že odpověď cílí jinam nebo požadavek selže. */
-function busyBehem(el, promise) {
+   The target is data-busy-sel, otherwise main. Cleanup happens in the
+   dispatcher when the response reaches the window; state=off after the
+   promise is only a safety net for when the response targets elsewhere
+   or the request fails. */
+function busyWhile(el, promise) {
     if (!el.hasAttribute('data-busy')) return promise;
     var sel = el.getAttribute('data-busy-sel') || 'main';
     Fw.busy(sel, { text: el.getAttribute('data-busy') || 'Pracuji…' });
-    var konec = function () { Fw.busy(sel, { state: 'off' }); };
-    if (promise && promise.then) promise.then(konec, konec);
+    var off = function () { Fw.busy(sel, { state: 'off' }); };
+    if (promise && promise.then) promise.then(off, off);
     return promise;
 }
 
 Fw.bind = function () {
-    /* Delegace na document: přežije jakékoli překreslení, nic se nepřevazuje. */
+    /* Delegation on document: survives any redraw, nothing is rebound. */
     document.addEventListener('click', function (ev) {
         var el = ev.target.closest && ev.target.closest('[data-fw]');
         if (!el || el.tagName === 'FORM') return;
-        /* Ctrl/Cmd/Shift/Alt nebo jiné než levé tlačítko: uživatel chce
-           novou záložku či okno, ať to udělá prohlížeč. Nová záložka se
-           otevře jako odkaz zvenku — obrazovku ze seznamu fw_route() otevře,
-           akci neprovede nikdy. */
+        /* Ctrl/Cmd/Shift/Alt or a button other than left: the user wants a
+           new tab or window, let the browser do it. The new tab opens as
+           an external link — it opens a screen from the fw_route() list,
+           never performs an action. */
         if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey || ev.button) return;
         ev.preventDefault();
-        /* data-confirm="text" — dotaz před odesláním. Prázdná hodnota
-           použije obecný text. */
+        /* data-confirm="text" — a question before sending. An empty value
+           uses a generic text. */
         if (el.hasAttribute('data-confirm')
-            && !confirm(el.getAttribute('data-confirm') || 'Opravdu provést tuto akci?')) return;
+            && !confirm(el.getAttribute('data-confirm') || Fw.t('Really perform this action?'))) return;
         var t = Fw.parseTarget(el.getAttribute('href') || el.getAttribute('data-fw'));
-        if (!t.fn) { Fw.warn('data-fw bez function'); return; }
-        busyBehem(el, Fw.send(t.fn, t.params, { history: true }));
+        if (!t.fn) { Fw.warn('data-fw without function'); return; }
+        busyWhile(el, Fw.send(t.fn, t.params, { history: true }));
     });
 
     document.addEventListener('submit', function (ev) {
@@ -766,13 +839,14 @@ Fw.bind = function () {
         var t  = Fw.parseTarget(f.getAttribute('action') || f.getAttribute('data-fw'));
         var fd = new FormData(f);                       // zadarmo funguje i <input type=file>
         for (var k in t.params) if (!fd.has(k)) fd.set(k, t.params[k]);
-        busyBehem(f, Fw.send(t.fn, fd, { history: false }));   // POST se do historie nedává
+        busyWhile(f, Fw.send(t.fn, fd, { history: false }));   // POST does not go into history
     });
 
-    /* Prvek s data-fw-sync rozešle svou hodnotu do ostatních oken.
-       Je to transport, ne aplikační logika, proto to patří sem.
-       Jen value a text: obojí je ve výchozím access.broadcast. Co chce
-       projekt poslat navíc, rozešle si sám vlastním posluchačem. */
+    /* An element with data-fw-sync sends its value to the other windows.
+       It is transport, not application logic, so it belongs here.
+       Only value and text: both are in the default access.broadcast.
+       Whatever else a project wants to send, it sends with its own
+       listener. */
     document.addEventListener('input', function (ev) {
         var el = ev.target;
         if (!el.id || !el.matches || !el.matches('[data-fw-sync]')) return;
@@ -782,9 +856,9 @@ Fw.bind = function () {
         ]);
     });
 
-    /* Prvek s data-fw-submit odešle svůj formulář při změně.
-       Pozor: form.submit() událost submit NEVYVOLÁ, a delegovaný
-       posluchač by ji tedy neviděl — proto requestSubmit(). */
+    /* An element with data-fw-submit submits its form on change.
+       Beware: form.submit() does NOT fire the submit event, and the
+       delegated listener would not see it — hence requestSubmit(). */
     document.addEventListener('change', function (ev) {
         var el = ev.target;
         if (!el.matches || !el.matches('[data-fw-submit]')) return;
@@ -794,11 +868,12 @@ Fw.bind = function () {
         else f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
 
-    /* Prvek s data-fw-clear="selektor" vyprázdní cílové okno bez cesty
-       na server. Tím se zavírá komponenta v překryvu: zavřít dialog je
-       stav klienta, ne aplikace, a round trip jen kvůli prázdnému divu
-       by byl zbytečný. Projde stejnou cestou jako operace html, takže
-       se uklidí i tooltipy uvnitř (viz beforeReplace). */
+    /* An element with data-fw-clear="selector" empties the target window
+       without a trip to the server. That is how a component in the
+       overlay is closed: closing a dialog is client state, not
+       application state, and a round trip just for an empty div would be
+       pointless. It goes the same way as the html operation, so tooltips
+       inside are cleaned up as well (see beforeReplace). */
     document.addEventListener('click', function (ev) {
         var el = ev.target.closest && ev.target.closest('[data-fw-clear]');
         if (!el) return;
@@ -806,7 +881,7 @@ Fw.bind = function () {
         Fw.clear(el.getAttribute('data-fw-clear'));
     });
 
-    /* Escape zavře okno, které se k tomu přihlásilo. */
+    /* Escape closes a window that registered for it. */
     document.addEventListener('keydown', function (ev) {
         if (ev.key !== 'Escape') return;
         var el = document.querySelector('[data-fw-esc]');
@@ -819,9 +894,9 @@ Fw.bind = function () {
     });
 };
 
-/* ------------------------------------------------------------ SERIÁL */
+/* ---------------------------------------------------------- SERIAL */
 
-/* Trvalá identifikace instalace. localStorage -> cookie -> vygenerovat. */
+/* Persistent identification of the installation. localStorage -> cookie -> generate. */
 Fw.getSerial = function () {
     var K = 'fw_serial', v = null;
     try { v = localStorage.getItem(K); } catch (e) {}
@@ -848,10 +923,10 @@ Fw.cookie = function (k, v, days) {
                       '; path=/; SameSite=Lax';
 };
 
-/* -------------------------------------------------------- HLÁŠENÍ */
+/* --------------------------------------------------------- MESSAGES */
 
-/* Jediné místo, kde se hlásí uživateli. Projekt ho může přepsat
-   (viz app2.js a Bootstrap toasty). */
+/* The only place that reports to the user. A project can override it
+   (see app2.js and Bootstrap toasts). */
 Fw.notify = function (kind, msg) {
     (kind === 'error' ? console.error : console.log)('[fw] ' + kind + ': ' + msg);
     var box = document.getElementById('fw_error');
@@ -865,13 +940,31 @@ Fw.notify = function (kind, msg) {
 
 Fw.error = function (msg) { Fw.notify('error', msg); };
 
+/* ------------------------------------------------------- TRANSLATION */
+
+/* User-facing texts are in English in the code and are themselves the
+   translation key. The other languages are in fw-texts.js, by language:
+       Fw.texts.cs['Invalid server response'] = 'Neplatná odpověď serveru';
+   Fw.lang is the language: Fw.init({ lang }) or <html lang>. It goes to
+   the server with every request as fw_lang, so the server's messages speak
+   the same language. A missing translation is shown in English. {name} is
+   replaced from v. */
+Fw.texts = Fw.texts || {};
+Fw.lang  = '';
+Fw.setLang = function (l) { Fw.lang = String(l || '').toLowerCase().split(/[-_]/)[0]; };
+Fw.t = function (s, v) {
+    var tab = Fw.texts[Fw.lang] || {};
+    var t = Object.prototype.hasOwnProperty.call(tab, s) ? tab[s] : s;
+    return v ? t.replace(/\{(\w+)\}/g, function (m, k) { return v[k] !== undefined ? String(v[k]) : m; }) : t;
+};
+
 Fw.warn  = function (msg)       { if (Fw.cfg.debug) console.warn('[fw] ' + msg); };
 Fw.debug = function (msg, data) {
     if (!Fw.cfg.debug) return;
     if (data === undefined) console.log('[fw] ' + msg); else console.log('[fw] ' + msg, data);
 };
 
-/* --------------------------------------------------------- POMOCNÉ */
+/* ---------------------------------------------------------- HELPERS */
 
 Fw.toFormData = function (o) {
     var fd = new FormData();
@@ -889,48 +982,52 @@ Fw.fromFormData = function (fd) {
 Fw.init = function (cfg) {
     for (var k in cfg) Fw.cfg[k] = cfg[k];
 
-    /* Do 1.6.1 se adresa BFF předávala jako cfg.api. Bylo to matoucí:
-       v třívrstvé aplikaci je api datová vrstva, kterou prohlížeč
-       nikdy nevolá. Starý klíč se bere dál, aby se nemusely přepisovat
-       existující frontendy; v novém kódu piš bff. */
+    /* Up to 1.6.1 the BFF address was passed as cfg.api. That was confusing:
+       in a three-tier app, api is the data layer the browser never calls.
+       The old key is still accepted so existing frontends need not be
+       rewritten; in new code write bff. */
     if (cfg && cfg.api && !cfg.bff) Fw.cfg.bff = cfg.api;
 
-    /* Rozšíření přístupové tabulky. Píše se jako ROZDÍL proti výchozímu,
-       ne jako celý seznam: kdyby instalace vyjmenovala všechny příkazy,
-       příští vydání s novým příkazem by ho měla tiše mimo seznam.
-       Patří do config.js té instalace — utažení je rozhodnutí toho, kdo
-       nasazuje. Výchozí bezpečná hodnota je ve frameworku proto, aby
-       chybějící konfigurace neotvírala dveře. */
-    ['access', 'accessSigned'].forEach(function (jm) {
-        var d = cfg && cfg[jm];
+    /* Language: explicitly, or the page's <html lang>. */
+    Fw.setLang(Fw.cfg.lang || document.documentElement.lang);
+
+    /* Extending the access table. Written as a DIFFERENCE from the default,
+       not as a full list: if an installation listed all commands, the
+       next release with a new command would silently leave it out.
+       Belongs in that installation's config.js — tightening is the
+       deployer's decision. The safe default lives in the framework so
+       that a missing configuration does not open the door. */
+    ['access', 'accessSigned'].forEach(function (nm) {
+        var d = cfg && cfg[nm];
         if (!d) return;
-        Object.keys(d).forEach(function (t) { Fw[jm][t] = d[t]; });
-        delete Fw.cfg[jm];
+        Object.keys(d).forEach(function (t) { Fw[nm][t] = d[t]; });
+        delete Fw.cfg[nm];
     });
 
     Fw.serial = Fw.getSerial();
 
-    /* Chybový rám nesmí po startu viset prázdný. */
+    /* The error frame must not hang empty after start. */
     var box = document.getElementById('fw_error');
     if (box) { box.textContent = ''; box.style.display = 'none'; }
 
-    /* Kanál mezi okny: implicitně podle ADRESÁŘE aplikace. Jiná doména je
-       oddělená sama (BroadcastChannel nepřekročí origin), v rámci domény
-       rozhoduje adresář — /app/ a /app/index.html jsou tatáž aplikace
-       a jeden kanál. Dvě stránky v jednom adresáři (app1.html, app2.html)
-       kanál sdílejí, i se stejnými id prvků; kdo to nechce, dá jim
-       cfg.channel. cfg.channel=false kanál vypne. */
+    /* Window channel: by default per application DIRECTORY. Another domain
+       is separate by itself (BroadcastChannel does not cross origins);
+       within a domain the directory decides — /app/ and /app/index.html
+       are the same app and one channel. Two pages in one directory
+       (app1.html, app2.html) share the channel, even with the same
+       element ids; whoever does not want that gives them cfg.channel.
+       cfg.channel=false turns the channel off. */
     if (Fw.cfg.channel !== false)
         Fw.openChannel(Fw.cfg.channel || ('fw:' + location.pathname.replace(/[^\/]*$/, '')));
     try {
         var k = Fw.storeKey();
         Fw.session = localStorage.getItem(k) || null;
-        /* Přechod z vydání do 1.6.3, kde byl klíč globální. Jednorázově se
-           převezme a starý se zahodí, ať se kvůli přejmenování neodhlásí
-           všichni uživatelé. Až to doslouží, celý blok pryč. */
+        /* Migration from releases up to 1.6.3, where the key was global. It is
+           taken over once and the old one discarded, so the rename does not
+           log everyone out. Once it has served, remove the whole block. */
         if (!Fw.session) {
-            var stary = localStorage.getItem('fw_session');
-            if (stary) { Fw.session = stary; localStorage.setItem(k, stary); }
+            var oldSession = localStorage.getItem('fw_session');
+            if (oldSession) { Fw.session = oldSession; localStorage.setItem(k, oldSession); }
         }
         localStorage.removeItem('fw_session');
     } catch (e) {}
@@ -938,21 +1035,24 @@ Fw.init = function (cfg) {
     Fw.bind();
     Fw.debug('init, serial=' + Fw.serial + ', session=' + (Fw.session ? 'ano' : 'ne'));
 
-    /* Kam se po startu vrátit.
+    /* Where to return after start.
 
-       Start je VŽDY index: jen ten kreslí rámec aplikace (menu, lištu),
-       ověří přihlášení a přihlásí odběr pushe. Obrazovka sama kreslí jen
-       #main — kdyby se po reloadu poslala rovnou, zůstalo by menu prázdné
-       a nepřihlášený by místo přihlášení dostal 401.
+       Start is ALWAYS index: only it draws the app frame (menu, bar),
+       verifies the login and subscribes to push. A screen alone draws
+       only #main — sent directly after a reload, the menu would stay
+       empty and a logged-out user would get 401 instead of the login.
 
-       Kam se má jít, proto jen PŘILOŽÍ parametr fw_route a rozhodne server
-       (fw_route() ve fw.inc, obrazovky vyjmenované v BFF). BFF, které
-       fw_route nečte, se chová jako dřív — úvodní obrazovka.
+       Where to go is therefore only ATTACHED as the fw_route parameter
+       and the server decides (fw_route() in fw.inc, screens listed in
+       the BFF). A BFF that does not read fw_route behaves as before —
+       the start screen.
 
-       restore — po reloadu nebo návratu do záložky adresa z history.state.
-       Zapsal ji server příkazem history, je to vždy obrazovka.
-       deepLinks — odkaz zvenku stav nemá, jen hash; ten napíše kdokoli,
-       ale protože rozhoduje server podle svého seznamu, akci neprovede. */
+       restore — after a reload or returning to the tab, the address from
+       history.state. The server wrote it with the history command, it is
+       always a screen.
+       deepLinks — an external link has no state, only a hash; anyone can
+       write it, but since the server decides from its list, no action
+       is performed. */
     var st = Fw.cfg.restore && history.state && history.state.fw, route = '';
     if (st && st.fn) {
         var q = new URLSearchParams(); q.set('function', st.fn);

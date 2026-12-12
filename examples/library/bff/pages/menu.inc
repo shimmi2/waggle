@@ -1,38 +1,39 @@
 <?php
-/* Levé menu. Kreslí se JEN při přihlášení a odhlášení — jeho obsah plyne
-   z oprávnění, a ta se uprostřed práce nemění.
+/* The left menu. Drawn ONLY at login and logout — its content follows
+   from permissions, and those do not change in the middle of work.
 
-   Kreslení není autorizace: kdo si položku podvrhne, dostane z datového
-   API 403. Tady se rozhoduje jen o tom, co má smysl nabízet. */
+   Drawing is not authorisation: whoever forges an item gets 403 from the
+   data API. Here we only decide what makes sense to offer. */
 $m = me();
-$kde = in_str('function', 64) ?: 'index';
-$polozka = function (string $fn, string $ikona, string $popis) use ($kde) {
-    $akt = $kde === $fn || strpos($kde, $fn . '_') === 0;
-    /* data-menu drží jméno obrazovky, aby BFF uměl přendat třídu active
-       jedním příkazem a nemusel kvůli zvýraznění překreslovat celé menu.
-       Viz menu_aktivni() v index.php. */
+$where = in_str('function', 64) ?: 'index';
+$item = function (string $fn, string $icon, string $label) use ($where) {
+    $act = $where === $fn || strpos($where, $fn . '_') === 0;
+    /* data-menu holds the screen name, so the BFF can move the active
+       class with one command and need not redraw the whole menu just for
+       the highlight. See menu_active() in index.php. */
     printf('<li class="menu-item%s" data-menu="%s">'
          . '<a href="#?function=%s" data-fw class="menu-link">'
          . '<i class="menu-icon tf-icons bx %s"></i><div>%s</div></a></li>',
-           $akt ? ' active' : '', esc($fn), esc($fn), esc($ikona), esc($popis));
+           $act ? ' active' : '', esc($fn), esc($fn), esc($icon), esc($label));
 };
 ?>
 <ul class="menu-inner py-1">
 <?php if ($m === null): ?>
-  <?php $polozka('index', 'bx-log-in', 'Přihlášení'); ?>
+  <?php $item('index', 'bx-log-in', 'Log in'); ?>
 <?php else: ?>
   <?php
-    $polozka('index',   'bx-home-circle',     'Úvod');
-    $polozka('books',   'bx-book',            'Katalog');
-    $polozka('genres',  'bx-collection',      'Žánry');
-    $polozka('rentals', 'bx-transfer',        'Výpůjčky');
-    if (may('see_statistics')) $polozka('statistics', 'bx-bar-chart-alt-2', 'Statistika');
-    if (may('manage_users'))   $polozka('users',      'bx-user',            'Uživatelé');
+    $item('index',   'bx-home-circle',     'Home');
+    $item('books',   'bx-book',            'Catalogue');
+    $item('genres',  'bx-collection',      'Genres');
+    $item('rentals', 'bx-transfer',        'Rentals');
+    if (may('see_statistics')) $item('statistics', 'bx-bar-chart-alt-2', 'Statistics');
+    if (may('manage_users'))   $item('users',      'bx-user',            'Users');
+    if (defined('AGENT_MOCK') && AGENT_MOCK) $item('agent_mock', 'bx-bot', 'Agent — test');
   ?>
-  <li class="menu-header small text-uppercase"><span class="menu-header-text">Účet</span></li>
+  <li class="menu-header small text-uppercase"><span class="menu-header-text">Account</span></li>
   <li class="menu-item">
     <a href="#?function=do_logout" data-fw class="menu-link">
-      <i class="menu-icon tf-icons bx bx-log-out"></i><div>Odhlásit</div>
+      <i class="menu-icon tf-icons bx bx-log-out"></i><div>Log out</div>
     </a>
   </li>
 <?php endif; ?>

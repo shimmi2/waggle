@@ -3,6 +3,9 @@
 Všechno v téhle kapitole jsou věci, na které jsme při stavbě skutečně
 narazili. Každá stála čas, který tu nemusíš strávit znovu.
 
+Potíže s agentem a chatem jsou v tabulce na konci
+[19 — AI: nasazení a konfigurace](19-ai-nasazeni.md).
+
 ## Stream se doručuje po blocích, ne plynule
 
 **Projev:** progress bar skáče po ~4 s místo plynulého růstu.
@@ -87,6 +90,40 @@ v nchan location.
 curl -s -D - -o /dev/null -H "Origin: https://host" "https://host:8443/nchan/sub?token=x" \
   | grep -ci access-control-allow-origin      # musí být 1
 ```
+
+## Push přestane chodit po uspání počítače
+
+**Příznak:** po načtení stránky push chodí, po delší nečinnosti nebo uspání
+notebooku už ne. Reload to spraví. V access logu nginxu je u `/nchan/sub`
+**403**.
+
+**Příčina:** `nchan_subscribe_existing_channels_only on`. Kanál bez
+odběratele nchan po `nchan_message_timeout` zruší a nový odběr ho podle
+téhle direktivy nesmí založit. `EventSource` se po výpadku spojení připojuje
+sám, ale po HTTP 403 to vzdá navždy.
+
+**Řešení:** direktivu vypnout. Před zakládáním kanálů do zásoby chrání
+`limit_conn`. Příklad konfigurace ji do vydání 1.10 obsahoval.
+
+## Push nedorazí, když je obrazovka velká
+
+**Příznak:** malé zprávy chodí, velká ne. V logu PHP je „push odmítnut,
+HTTP 413", v error logu nginxu „client intended to send too large body".
+
+**Příčina:** `client_max_body_size` u `/nchan/pub`, výchozí **1 MB**. HTML
+je v podepsané zprávě zabalené do JSON dvakrát, takže naroste.
+
+**Řešení:** `client_max_body_size 4m;` do `location /nchan/pub`. Ale
+obrazovka, která má přes megabajt, spíš potřebuje stránkování.
+
+## Cache sezení mlčky nefunguje
+
+**Příznak:** aplikace jede, jen při každém kliknutí volá `session_check`.
+
+**Příčina:** adresář `BFF_CACHE_DIR` založil někdo jiný než webserver,
+typicky root z příkazové řádky. Od 2.0.0 je to v logu.
+
+**Řešení:** `chown www-data` na ten adresář.
 
 ## nchan vrací 403 při testu curlem
 

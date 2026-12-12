@@ -1,13 +1,13 @@
 <?php
-/* auth.inc — mock přihlášení pro demo. Nastavení je v config.inc.
-   Session je podepsaný token, takže není potřeba žádné úložiště.
-   V reálné aplikaci sem přijde databáze, Redis, cokoli — framework
-   o tom nic neví. */
+/* auth.inc — mock login for the demo. Settings are in config.inc.
+   The session is a signed token, so no storage is needed. In a real app
+   a database, Redis, anything goes here — the framework knows nothing
+   about it. */
 
 function auth_users(): array {
     return [
-        'tomas' => ['name' => 'Tomáš Šimek', 'pass' => 'heslo', 'acl' => ['save_form', 'admin']],
-        'host'  => ['name' => 'Host',        'pass' => 'host',  'acl' => []],
+        'tomas' => ['name' => 'Tomáš Šimek', 'pass' => 'password', 'acl' => ['save_form', 'admin']],
+        'guest' => ['name' => 'Guest',       'pass' => 'guest',    'acl' => []],
     ];
 }
 
@@ -21,8 +21,9 @@ function check_password(string $login, string $pass): ?array {
     return ['login' => $login, 'name' => $u['name'], 'acl' => $u['acl']];
 }
 
-/* Token je svázaný se sériovým číslem instalace — odcizený token
-   na jiném zařízení neprojde. Přesně na tohle je X-App-Serial. */
+/* The token is bound to the installation's serial number — a stolen
+   token does not pass on another device. That is exactly what
+   X-App-Serial is for. */
 function make_session(array $u, string $serial): string {
     $p = b64u(json_encode(['u' => $u['login'], 's' => $serial, 'exp' => time() + AUTH_TTL],
                           JSON_UNESCAPED_UNICODE));

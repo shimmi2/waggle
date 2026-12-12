@@ -1,2 +1,2 @@
-# Fragmenty se nikdy nestahují přímo — vždy je servíruje index.php.
+# Fragments are never downloaded directly — index.php always serves them.
 Require all denied

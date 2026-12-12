@@ -149,7 +149,7 @@ nevyužijete — a ničemu nebrání použít ho jen tam, kde se opravdu hodí.
 ## Co framework záměrně neřeší
 
 Databázi, šablonovací jazyk, autentizaci, routing na serveru, validaci,
-lokalizaci. To všechno je věc projektu. Framework dělá jedno: **doručí
+lokalizaci aplikace. To všechno je věc projektu. Framework dělá jedno: **doručí
 příkaz ze serveru do DOMu, čtyřmi transporty a jedním formátem.**
 
 Není to díra, je to **dělba práce**. Co dřív držela vrstva technologie,
@@ -159,7 +159,9 @@ a dá se předat agentovi stejně dobře jako člověku, což se o vrstvě říc
 nedá.
 
 Hotové stavební díly nad rámec knihovny se chystají odděleně, jako
-příklady a komponenty. Viz [14 — Co je v plánu](14-plan.md).
+příklady a komponenty. Viz [14 — Co je v plánu](14-plan.md). AI
+(agent, chat, MCP server) je od vydání 2.0 hotová a stejně volitelná,
+[15 — AI v aplikaci](15-ai-prehled.md).
 
 ## Na čem stojí a na čem nesmí stát
 

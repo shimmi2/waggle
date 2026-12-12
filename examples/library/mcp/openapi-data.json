@@ -1,0 +1,562 @@
+{
+    "openapi": "3.0.3",
+    "info": {
+        "title": "Waggle — data",
+        "version": "1"
+    },
+    "security": [
+        {
+            "session": []
+        }
+    ],
+    "paths": {
+        "/?fn=book_detail": {
+            "post": {
+                "operationId": "book_detail",
+                "summary": "Everything about one book, including the description.",
+                "description": "Everything about one book, including the description. Permission: logged_in.",
+                "responses": {
+                    "200": {
+                        "description": "book: bo_id, bo_name, bo_author, bo_year, bo_count, bo_price, bo_genre, ge_name, bo_description, bo_available (copies available)"
+                    },
+                    "default": {
+                        "description": "Error: {\"error\": text for the user, \"code\": HTTP code}"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "bo_id": {
+                                        "type": "integer",
+                                        "description": "Book id.",
+                                        "minimum": 1
+                                    }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                    "bo_id"
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/?fn=book_save": {
+            "post": {
+                "operationId": "book_save",
+                "summary": "Creates a book, or changes an existing one.",
+                "description": "Creates a book, or changes an existing one. When changing, send only the fields that should change; the rest stay. Permission: manage_books.",
+                "responses": {
+                    "200": {
+                        "description": "ok, bo_id"
+                    },
+                    "default": {
+                        "description": "Error: {\"error\": text for the user, \"code\": HTTP code}"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "op": {
+                                        "type": "string",
+                                        "description": "insert = new book, update = change.",
+                                        "enum": [
+                                            "insert",
+                                            "update"
+                                        ],
+                                        "maxLength": 16
+                                    },
+                                    "bo_id": {
+                                        "type": "integer",
+                                        "description": "Book id, only for update.",
+                                        "minimum": 1
+                                    },
+                                    "bo_name": {
+                                        "type": "string",
+                                        "description": "Title, required for insert.",
+                                        "maxLength": 255
+                                    },
+                                    "bo_author": {
+                                        "type": "string",
+                                        "description": "Author.",
+                                        "maxLength": 128
+                                    },
+                                    "bo_genre": {
+                                        "type": "integer",
+                                        "description": "Genre id from genres_list, 0 = no genre.",
+                                        "minimum": 0
+                                    },
+                                    "bo_year": {
+                                        "type": "integer",
+                                        "description": "Year of publication, 0 = unknown.",
+                                        "minimum": 0
+                                    },
+                                    "bo_count": {
+                                        "type": "integer",
+                                        "description": "How many copies the library owns; 0 for insert if not given.",
+                                        "maximum": 9999,
+                                        "minimum": 0
+                                    },
+                                    "bo_price": {
+                                        "type": "number",
+                                        "description": "Price in CZK.",
+                                        "minimum": 0
+                                    },
+                                    "bo_description": {
+                                        "type": "string",
+                                        "description": "Description.",
+                                        "maxLength": 4000
+                                    }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                    "op"
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/?fn=books_list": {
+            "post": {
+                "operationId": "books_list",
+                "summary": "Lists and searches books in the catalogue.",
+                "description": "Lists and searches books in the catalogue. For \"most rented\" use order=popular, optionally with the period from and to. Do not add up rentals yourself from rentals_list. Permission: logged_in.",
+                "responses": {
+                    "200": {
+                        "description": "books: bo_id, bo_name, bo_author, bo_year, bo_count (copies in total), bo_price, bo_genre, ge_name, bo_available (copies available), bo_rentals (number of rentals, only with order=popular); total: how many books match the filter"
+                    },
+                    "default": {
+                        "description": "Error: {\"error\": text for the user, \"code\": HTTP code}"
+                    }
+                },
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "q": {
+                                        "type": "string",
+                                        "description": "Searches in title and author. The whole input as one piece of text.",
+                                        "maxLength": 64
+                                    },
+                                    "genre": {
+                                        "type": "integer",
+                                        "description": "Genre id from genres_list, 0 = all.",
+                                        "minimum": 0
+                                    },
+                                    "available": {
+                                        "type": "string",
+                                        "enum": [
+                                            "1"
+                                        ],
+                                        "description": "Only books that are available right now."
+                                    },
+                                    "ids": {
+                                        "type": "string",
+                                        "pattern": "^\\d+(,\\d+)*$",
+                                        "description": "Only these books (bo_id) in the given order; with order, by that."
+                                    },
+                                    "order": {
+                                        "type": "string",
+                                        "description": "Sorting, year and price from the highest value.",
+                                        "enum": [
+                                            "name",
+                                            "name_desc",
+                                            "author",
+                                            "author_desc",
+                                            "year",
+                                            "price",
+                                            "popular"
+                                        ],
+                                        "maxLength": 32
+                                    },
+                                    "from": {
+                                        "type": "string",
+                                        "format": "date",
+                                        "description": "Only with order=popular: count rentals from this day."
+                                    },
+                                    "to": {
+                                        "type": "string",
+                                        "format": "date",
+                                        "description": "Only with order=popular: count rentals up to and including this day."
+                                    },
+                                    "limit": {
+                                        "type": "integer",
+                                        "description": "How many books to return.",
+                                        "default": 100,
+                                        "maximum": 500,
+                                        "minimum": 1
+                                    },
+                                    "offset": {
+                                        "type": "integer",
+                                        "description": "How many books to skip.",
+                                        "default": 0,
+                                        "minimum": 0
+                                    }
+                                },
+                                "additionalProperties": false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/?fn=genre_save": {
+            "post": {
+                "operationId": "genre_save",
+                "summary": "Creates a genre, or changes an existing one.",
+                "description": "Creates a genre, or changes an existing one. When changing, send only the fields that should change; the rest stay. Permission: manage_books.",
+                "responses": {
+                    "200": {
+                        "description": "ok, ge_id"
+                    },
+                    "default": {
+                        "description": "Error: {\"error\": text for the user, \"code\": HTTP code}"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "op": {
+                                        "type": "string",
+                                        "description": "insert = new genre, update = change.",
+                                        "enum": [
+                                            "insert",
+                                            "update"
+                                        ],
+                                        "maxLength": 16
+                                    },
+                                    "ge_id": {
+                                        "type": "integer",
+                                        "description": "Genre id, only for update.",
+                                        "minimum": 1
+                                    },
+                                    "ge_name": {
+                                        "type": "string",
+                                        "description": "Name, required for insert.",
+                                        "maxLength": 64
+                                    },
+                                    "ge_description": {
+                                        "type": "string",
+                                        "description": "Description.",
+                                        "maxLength": 255
+                                    }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                    "op"
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/?fn=genres_list": {
+            "post": {
+                "operationId": "genres_list",
+                "summary": "Lists all genres with the number of books.",
+                "description": "Lists all genres with the number of books. Permission: logged_in.",
+                "responses": {
+                    "200": {
+                        "description": "genres: ge_id, ge_name, ge_description, ge_books (number of books)"
+                    },
+                    "default": {
+                        "description": "Error: {\"error\": text for the user, \"code\": HTTP code}"
+                    }
+                }
+            }
+        },
+        "/?fn=readers_list": {
+            "post": {
+                "operationId": "readers_list",
+                "summary": "Finds readers by name, or one by id. Returns only id and name.",
+                "description": "Finds readers by name, or one by id. Returns only id and name. Permission: see_all_rentals.",
+                "responses": {
+                    "200": {
+                        "description": "readers: us_id, us_name; total: how many readers match"
+                    },
+                    "default": {
+                        "description": "Error: {\"error\": text for the user, \"code\": HTTP code}"
+                    }
+                },
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "us_id": {
+                                        "type": "integer",
+                                        "description": "Only the reader with this id.",
+                                        "minimum": 1
+                                    },
+                                    "q": {
+                                        "type": "string",
+                                        "description": "Searches in the name and the login name.",
+                                        "maxLength": 64
+                                    },
+                                    "limit": {
+                                        "type": "integer",
+                                        "description": "How many readers to return.",
+                                        "default": 30,
+                                        "maximum": 100,
+                                        "minimum": 1
+                                    },
+                                    "offset": {
+                                        "type": "integer",
+                                        "description": "How many readers to skip.",
+                                        "default": 0,
+                                        "minimum": 0
+                                    }
+                                },
+                                "additionalProperties": false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/?fn=rental_rent": {
+            "post": {
+                "operationId": "rental_rent",
+                "summary": "Rents a book to a reader.",
+                "description": "Rents a book to a reader. Permission: rent_books.",
+                "responses": {
+                    "200": {
+                        "description": "ok, re_id (id of the new rental)"
+                    },
+                    "default": {
+                        "description": "Error: {\"error\": text for the user, \"code\": HTTP code}"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "book": {
+                                        "type": "integer",
+                                        "description": "Book id (bo_id).",
+                                        "minimum": 1
+                                    },
+                                    "user": {
+                                        "type": "integer",
+                                        "description": "Reader id (us_id from readers_list).",
+                                        "minimum": 1
+                                    },
+                                    "days": {
+                                        "type": "integer",
+                                        "description": "For how many days.",
+                                        "default": 30,
+                                        "maximum": 365,
+                                        "minimum": 1
+                                    },
+                                    "price": {
+                                        "type": "number",
+                                        "description": "Rental price in CZK.",
+                                        "default": 0,
+                                        "minimum": 0
+                                    },
+                                    "note": {
+                                        "type": "string",
+                                        "description": "Note.",
+                                        "maxLength": 255
+                                    }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                    "book",
+                                    "user"
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/?fn=rental_return": {
+            "post": {
+                "operationId": "rental_return",
+                "summary": "Records the return of a book. A return cannot be undone.",
+                "description": "Records the return of a book. A return cannot be undone. Permission: rent_books.",
+                "responses": {
+                    "200": {
+                        "description": "ok, re_id (id of the return record)"
+                    },
+                    "default": {
+                        "description": "Error: {\"error\": text for the user, \"code\": HTTP code}"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "rental": {
+                                        "type": "integer",
+                                        "description": "Rental id (re_id from rentals_list).",
+                                        "minimum": 1
+                                    },
+                                    "note": {
+                                        "type": "string",
+                                        "description": "Note.",
+                                        "maxLength": 255
+                                    }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                    "rental"
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/?fn=rentals_list": {
+            "post": {
+                "operationId": "rentals_list",
+                "summary": "Lists rentals from the newest, both running and returned.",
+                "description": "Lists rentals from the newest, both running and returned. Whoever lacks the see_all_rentals permission gets only their own. For counts and rankings use statistics or books_list with order=popular. Permission: logged_in.",
+                "responses": {
+                    "200": {
+                        "description": "rentals: re_id, re_user, us_name, re_book, bo_name, bo_author, re_date (rented), re_allowed_return_date (due), returned_at (empty = not returned), is_overdue, re_price, re_note; total: how many rentals match the filter; scope: all or own (only one's own); mine: summary for the logged-in user regardless of the filter"
+                    },
+                    "default": {
+                        "description": "Error: {\"error\": text for the user, \"code\": HTTP code}"
+                    }
+                },
+                "requestBody": {
+                    "required": false,
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "user": {
+                                        "type": "integer",
+                                        "description": "Only rentals of the reader with this id (us_id from readers_list).",
+                                        "minimum": 1
+                                    },
+                                    "book": {
+                                        "type": "integer",
+                                        "description": "Only rentals of this book (bo_id).",
+                                        "minimum": 1
+                                    },
+                                    "open": {
+                                        "type": "string",
+                                        "enum": [
+                                            "1"
+                                        ],
+                                        "description": "Only those not returned."
+                                    },
+                                    "overdue": {
+                                        "type": "string",
+                                        "enum": [
+                                            "1"
+                                        ],
+                                        "description": "Only those not returned past the due date."
+                                    },
+                                    "ids": {
+                                        "type": "string",
+                                        "pattern": "^\\d+(,\\d+)*$",
+                                        "description": "Only these rentals (re_id) in the given order."
+                                    },
+                                    "limit": {
+                                        "type": "integer",
+                                        "description": "How many rentals to return.",
+                                        "default": 100,
+                                        "maximum": 500,
+                                        "minimum": 1
+                                    },
+                                    "offset": {
+                                        "type": "integer",
+                                        "description": "How many rentals to skip.",
+                                        "default": 0,
+                                        "minimum": 0
+                                    }
+                                },
+                                "additionalProperties": false
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/?fn=statistics": {
+            "post": {
+                "operationId": "statistics",
+                "summary": "Summary numbers about rentals. One call returns one part.",
+                "description": "Summary numbers about rentals. One call returns one part. Permission: see_statistics.",
+                "responses": {
+                    "200": {
+                        "description": "rows: n is the number of rentals, v the sum of prices; other columns depend on the part"
+                    },
+                    "default": {
+                        "description": "Error: {\"error\": text for the user, \"code\": HTTP code}"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "part": {
+                                        "type": "string",
+                                        "description": "monthly = by month (y year, m month, n count, v revenue), genres = by genre, top_books = 20 most rented books of all time, top_readers = 20 most active readers, duration = holding time in days by year.",
+                                        "enum": [
+                                            "monthly",
+                                            "genres",
+                                            "top_books",
+                                            "top_readers",
+                                            "duration"
+                                        ],
+                                        "maxLength": 32
+                                    }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                    "part"
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "securitySchemes": {
+            "session": {
+                "type": "apiKey",
+                "in": "header",
+                "name": "X-App-Session"
+            }
+        }
+    }
+}

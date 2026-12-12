@@ -1,10 +1,10 @@
 <div class="card">
-    <h2 class="ok">Uloženo</h2>
-    <p>Server přijal od <b><?= esc($user['name']) ?></b> tyto hodnoty:</p>
+    <h2 class="ok">Saved</h2>
+    <p>The server received these values from <b><?= esc($user['name']) ?></b>:</p>
     <table class="kv">
-        <tr><th>Název</th><td><?= esc($nazev) ?></td></tr>
-        <tr><th>Počet</th><td><?= (int)$pocet ?></td></tr>
-        <tr><th>Poznámka</th><td><?= esc($poznamka) ?></td></tr>
+        <tr><th>Name</th><td><?= esc($name) ?></td></tr>
+        <tr><th>Count</th><td><?= (int)$count ?></td></tr>
+        <tr><th>Note</th><td><?= esc($note) ?></td></tr>
     </table>
-    <p style="margin-top:16px"><a href="#?function=form_test" data-fw>Zpět na formulář</a></p>
+    <p style="margin-top:16px"><a href="#?function=form_test" data-fw>Back to the form</a></p>
 </div>
